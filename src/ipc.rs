@@ -78,8 +78,14 @@ pub struct ProbeReport {
 pub struct AppReport {
     /// "loading" | "ok" | "no_data".
     pub status: String,
+    /// Lo que se ve en el centro de la burbuja.
+    pub center_text: String,
+    /// Tokens de hoy y de 7 días, abreviados.
     pub today_text: String,
     pub week_text: String,
+    /// Usado de cada límite del plan, tal como se dibuja; nulo si no se conoce.
+    pub session_percent: Option<u8>,
+    pub week_percent: Option<u8>,
     pub panel_visible: bool,
     pub panel_lines: Vec<String>,
     pub dimmed: bool,

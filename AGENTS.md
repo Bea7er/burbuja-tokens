@@ -1,6 +1,6 @@
 # Burbuja de Tokens — instrucciones para agentes
 
-Burbuja nativa de Windows 11, en Rust y Win32, que muestra los tokens de Claude Code usados hoy y en 7 días.
+Burbuja nativa de Windows 11, en Rust y Win32, que muestra el porcentaje gastado del plan de Claude (sesión de 5 horas y semana) y, en el panel, los tokens de Claude Code de hoy y de 7 días.
 
 ## Commands
 
@@ -16,7 +16,7 @@ Git Bash, desde la raíz. Antes, en cada shell nueva: `export PATH="$HOME/.cargo
 
 1. Total = entrada + salida + escritura de caché; la lectura de caché va aparte.
 2. Formato no reconocido: «sin datos», nunca una cifra dudosa.
-3. Sin red, sin credenciales, sin escribir bajo `%USERPROFILE%\.claude`.
+3. Porcentajes solo desde `claude -p /usage`; si no se entienden, «—». Sin red propia, sin credenciales, sin escribir bajo `%USERPROFILE%\.claude`.
 4. Solo datos sintéticos en pruebas; nunca contenido de registros reales.
 5. Pruebas con ventana, siempre con `--state-dir` propio.
 

@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const BUBBLE_PX: i32 = 72;
+pub const BUBBLE_PX: i32 = 48;
 pub const MARGIN_PX: i32 = 8;
 pub const PANEL_WIDTH_PX: i32 = 232;
-pub const PANEL_HEIGHT_PX: i32 = 136;
+pub const PANEL_HEIGHT_PX: i32 = 172;
 pub const PANEL_GAP_PX: i32 = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
 //! Dibujo en memoria: círculo, texto y opacidad. Todo píxel va premultiplicado.
 
+use std::f32::consts::TAU;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
@@ -17,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow
 use crate::calendar::{UtcOffset, format_hh_mm};
 use crate::format::format_tokens;
 use crate::geometry::{Point, Rect, scale};
+use crate::limits::Limits;
 use crate::scan::DataStatus;
 use crate::usage::Counts;
 use crate::worker::Summary;
@@ -29,14 +31,20 @@ pub struct Rgb {
 }
 
 pub const FILL: Rgb = Rgb {
-    r: 0x1F,
-    g: 0x1E,
-    b: 0x1D,
+    r: 0x2B,
+    g: 0x2B,
+    b: 0x2E,
 };
 pub const RING: Rgb = Rgb {
-    r: 0xD9,
-    g: 0x77,
-    b: 0x57,
+    r: 0xF2,
+    g: 0x70,
+    b: 0x6C,
+};
+/// Anillo semanal.
+pub const WEEK: Rgb = Rgb {
+    r: 0xF8,
+    g: 0xBD,
+    b: 0xB8,
 };
 pub const TEXT: Rgb = Rgb {
     r: 0xFA,
@@ -56,8 +64,12 @@ pub const OPACITY_DIMMED: u8 = 140;
 
 const RING_PX: f32 = 1.5;
 const PANEL_RADIUS_PX: i32 = 10;
-const MAIN_FONT_PX: i32 = 17;
+/// Intensidad de la parte del anillo aún sin gastar.
+const TRACK: f32 = 0.22;
+const MAIN_FONT_PX: i32 = 12;
 const SMALL_FONT_PX: i32 = 11;
+const SESSION_LABEL: &str = "Límite 5 horas";
+const WEEK_LABEL: &str = "Límite semanal";
 /// Separa las columnas de una línea del panel.
 const COLUMN: &str = " | ";
 
@@ -325,7 +337,11 @@ pub fn bubble_text(summary: Option<&Summary>) -> BubbleText {
 }
 
 /// Líneas del panel, con las columnas unidas por ` | `. Vacío mientras se lee.
-pub fn panel_lines(summary: &Summary, offset: &dyn UtcOffset) -> Vec<String> {
+pub fn panel_lines(
+    summary: &Summary,
+    limits: Option<Limits>,
+    offset: &dyn UtcOffset,
+) -> Vec<String> {
     match summary.status {
         DataStatus::Loading => return Vec::new(),
         DataStatus::NoData => return vec!["Formato de registros no reconocido".to_owned()],
@@ -334,6 +350,10 @@ pub fn panel_lines(summary: &Summary, offset: &dyn UtcOffset) -> Vec<String> {
     let row = |label: &str, field: fn(&Counts) -> u64| {
         let (today, week) = (field(&summary.today), field(&summary.week));
         [label, &format_tokens(today), &format_tokens(week)].join(COLUMN)
+    };
+    let used = |label: &str, percent: Option<u8>| {
+        let value = percent.map_or_else(|| "—".to_owned(), |percent| format!("{percent} %"));
+        [label, &value].join(COLUMN)
     };
     let updated = summary
         .activity_ms
@@ -344,6 +364,8 @@ pub fn panel_lines(summary: &Summary, offset: &dyn UtcOffset) -> Vec<String> {
         row("Salida", |counts| counts.output),
         row("Escritura caché", |counts| counts.cache_creation),
         row("Lectura caché", |counts| counts.cache_read),
+        used(SESSION_LABEL, limits.map(|limits| limits.session)),
+        used(WEEK_LABEL, limits.map(|limits| limits.week)),
         format!("Actualizado {updated}"),
     ]
 }
@@ -362,25 +384,73 @@ fn ring_width(dpi: u32) -> f32 {
     RING_PX * dpi as f32 / 96.0
 }
 
-pub fn draw_bubble(target: &mut Surface, fonts: &Fonts, text: &BubbleText) {
+/// Lo que va en el centro: el porcentaje usado de la sesión de 5 horas.
+pub fn center_text(text: &BubbleText, limits: Option<Limits>) -> String {
+    match limits {
+        Some(limits) => format!("{}%", limits.session),
+        None if text.main_is_small => text.main.clone(), // «sin datos»
+        None => "—".to_owned(),
+    }
+}
+
+/// Círculo con dos anillos que se cierran al acercarse al límite: fuera la sesión de 5 horas,
+/// dentro la semana. Sin dato quedan solo las guías.
+pub fn draw_bubble(target: &mut Surface, fonts: &Fonts, center: &str, limits: Option<Limits>) {
     let (width, height, dpi) = (target.width, target.height, fonts.dpi);
     let radius = width as f32 / 2.0;
-    fill_rounded(target.pixels(), width, height, radius, ring_width(dpi));
-    let (font, area) = if text.main_is_small {
-        (fonts.small, scaled(0, 28, 72, 44, dpi))
+    fill_rounded(target.pixels(), width, height, radius, 0.0);
+    let px = |design: f32| design * dpi as f32 / 96.0;
+    let percent = |pick: fn(Limits) -> u8| limits.map(pick);
+    let rings = [
+        (radius, percent(|limits| limits.session), RING),
+        (radius - px(4.0), percent(|limits| limits.week), WEEK),
+    ];
+    for (outer, used, color) in rings {
+        draw_ring(target.pixels(), width, outer, px(3.0), used, color);
+    }
+    if let Some((top, bottom)) = center.split_once(' ') {
+        // «sin datos» no cabe en una línea.
+        for (part, from, to) in [(top, 12, 24), (bottom, 24, 36)] {
+            let area = scaled(8, from, 40, to, dpi);
+            draw_text(target, fonts.small, part, area, Align::Center, TEXT);
+        }
     } else {
-        (fonts.main, scaled(0, 18, 72, 42, dpi))
-    };
-    draw_text(target, font, &text.main, area, Align::Center, TEXT);
-    let area = scaled(0, 42, 72, 58, dpi);
-    draw_text(
-        target,
-        fonts.small,
-        &text.small,
-        area,
-        Align::Center,
-        TEXT_MUTED,
-    );
+        let area = scaled(7, 15, 41, 33, dpi);
+        draw_text(target, fonts.main, center, area, Align::Center, TEXT);
+    }
+}
+
+/// Anillo desde las 12 y en el sentido del reloj, sobre una guía tenue del mismo color.
+fn draw_ring(
+    pixels: &mut [u32],
+    side: i32,
+    outer: f32,
+    thickness: f32,
+    used: Option<u8>,
+    color: Rgb,
+) {
+    let center = side as f32 / 2.0;
+    let sweep = f32::from(used.unwrap_or(0)) / 100.0 * TAU;
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = (x as f32 + 0.5 - center, y as f32 + 0.5 - center);
+            let distance = dx.hypot(dy);
+            let band = (outer - distance + 0.5).clamp(0.0, 1.0)
+                * (distance - (outer - thickness) + 0.5).clamp(0.0, 1.0);
+            if band == 0.0 {
+                continue;
+            }
+            let angle = dx.atan2(-dy).rem_euclid(TAU);
+            let lit = if used == Some(100) {
+                1.0
+            } else {
+                ((sweep - angle) * distance).clamp(0.0, 1.0)
+            };
+            let strength = TRACK + (1.0 - TRACK) * lit;
+            let pixel = &mut pixels[(y * side + x) as usize];
+            *pixel = over(*pixel, color, (band * strength * 255.0).round() as u32);
+        }
+    }
 }
 
 pub fn draw_panel(target: &mut Surface, fonts: &Fonts, lines: &[String]) {
@@ -388,11 +458,11 @@ pub fn draw_panel(target: &mut Surface, fonts: &Fonts, lines: &[String]) {
     let radius = scale(PANEL_RADIUS_PX, dpi) as f32;
     fill_rounded(target.pixels(), width, height, radius, ring_width(dpi));
     for (index, line) in lines.iter().enumerate() {
-        // Cabecera y cuatro filas de 18 px; la sexta línea va algo separada.
-        let (top, bottom) = if index < 5 {
+        // Cabecera y seis filas de 18 px; la última línea va algo separada.
+        let (top, bottom) = if index < 7 {
             (12 + 18 * index as i32, 30 + 18 * index as i32)
         } else {
-            (108, 124)
+            (144, 160)
         };
         let cells: Vec<&str> = line.split(COLUMN).collect();
         if let [label] = cells[..] {
@@ -400,9 +470,15 @@ pub fn draw_panel(target: &mut Surface, fonts: &Fonts, lines: &[String]) {
             draw_text(target, fonts.small, label, area, Align::Left, TEXT_MUTED);
             continue;
         }
+        // El rótulo de cada límite lleva el color de su anillo.
+        let label_color = match cells[0] {
+            SESSION_LABEL => RING,
+            WEEK_LABEL => WEEK,
+            _ => TEXT_MUTED,
+        };
         let value_color = if index == 0 { TEXT_MUTED } else { TEXT };
         let columns = [
-            (12, 118, Align::Left, TEXT_MUTED),
+            (12, 118, Align::Left, label_color),
             (118, 168, Align::Right, value_color),
             (168, 220, Align::Right, value_color),
         ];

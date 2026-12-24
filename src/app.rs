@@ -32,10 +32,11 @@ use crate::calendar::{WindowsLocal, now_ms, timezone_key};
 use crate::drag::Drag;
 use crate::geometry::{BUBBLE_PX, Edge, MARGIN_PX, Point, Rect, place, scale, snap};
 use crate::ipc;
+use crate::limits::{Limits, LimitsWatch};
 use crate::panel::Panel;
 use crate::render::{
-    BubbleText, Fonts, OPACITY_DIMMED, OPACITY_FULL, Surface, bubble_text, draw_bubble,
-    panel_lines, present,
+    BubbleText, Fonts, OPACITY_DIMMED, OPACITY_FULL, Surface, bubble_text, center_text,
+    draw_bubble, panel_lines, present,
 };
 use crate::scan::DataStatus;
 use crate::state::{self, Position};
@@ -46,6 +47,7 @@ use crate::worker::{Summary, Worker, WorkerConfig, WorkerMsg};
 
 const WM_APP_SUMMARY: u32 = WM_APP + 1;
 const WM_APP_QUIT: u32 = WM_APP + 3;
+const WM_APP_LIMITS: u32 = WM_APP + 4;
 /// Intro o espacio sobre el icono de la bandeja.
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 
@@ -75,7 +77,8 @@ struct App {
     dpi: Cell<u32>,
     origin: Cell<Point>,
     /// Lo último dibujado: evita redibujar.
-    drawn: RefCell<Option<(BubbleText, u8)>>,
+    drawn: RefCell<Option<(BubbleText, Option<Limits>, u8)>>,
+    limits: RefCell<Option<LimitsWatch>>,
     snapshots: Cell<u64>,
     drag: Cell<Drag>,
     /// Identificador de la instancia; da nombre a la clase del panel.
@@ -126,6 +129,7 @@ pub fn run(options: Options) -> Result<(), String> {
         dpi: Cell::default(),
         origin: Cell::default(),
         drawn: RefCell::default(),
+        limits: RefCell::default(),
         snapshots: Cell::default(),
         drag: Cell::default(),
         instance: id.clone(),
@@ -159,6 +163,14 @@ pub fn run(options: Options) -> Result<(), String> {
     let worker = Worker::start(config, saved, Box::new(notify));
     app.worker
         .replace(Some(worker.map_err(|error| error.to_string())?));
+
+    let notify = move || {
+        // SAFETY: publicar en una ventana ya destruida solo devuelve error.
+        unsafe { PostMessageW(target as HWND, WM_APP_LIMITS, 0, 0) };
+    };
+    // Sin los límites la burbuja sigue siendo útil: se quedan las guías vacías.
+    app.limits
+        .replace(LimitsWatch::start(app.state_dir.clone(), Box::new(notify)).ok());
 
     let outcome = message_loop();
     app.stop_worker();
@@ -268,6 +280,10 @@ impl App {
     fn handle(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match message {
             WM_APP_SUMMARY => self.take_summary(),
+            WM_APP_LIMITS => {
+                self.redraw(false);
+                self.update_panel();
+            }
             WM_APP_QUIT => self.quit(),
             WM_CLOSE => {} // Alt+F4 y cierres externos no la cierran
             WM_MOUSEACTIVATE => return Some(MA_NOACTIVATE as LRESULT),
@@ -351,13 +367,17 @@ impl App {
             Some(DataStatus::NoData) => "no_data",
         };
         let drawn = self.drawn.borrow().clone();
-        let (text, opacity) = drawn.unwrap_or_else(|| (bubble_text(None), OPACITY_FULL));
+        let (text, limits, opacity) =
+            drawn.unwrap_or_else(|| (bubble_text(None), None, OPACITY_FULL));
         let panel = self.panel.borrow();
         let tray = self.tray.borrow();
         ipc::AppReport {
             status: status.to_owned(),
+            center_text: center_text(&text, limits),
             today_text: text.main,
             week_text: text.small,
+            session_percent: limits.map(|limits| limits.session),
+            week_percent: limits.map(|limits| limits.week),
             panel_visible: panel.is_some(),
             panel_lines: panel
                 .as_ref()
@@ -374,16 +394,30 @@ impl App {
     fn take_summary(&self) {
         let latest = self.worker.borrow().as_ref().and_then(Worker::latest);
         if latest.is_some() {
-            let before = bubble_text(self.summary.replace(latest).as_ref());
+            let previous = self.summary.replace(latest);
+            let before = bubble_text(previous.as_ref());
             self.snapshots.set(self.snapshots.get() + 1);
             self.redraw(false);
             if before != bubble_text(latest.as_ref()) {
                 self.update_tip();
             }
-            if self.panel.borrow().is_some() {
-                self.show_panel();
+            self.update_panel();
+            if previous.and_then(|s| s.activity_ms) != latest.and_then(|s| s.activity_ms)
+                && let Some(limits) = self.limits.borrow().as_ref()
+            {
+                limits.activity();
             }
         }
+    }
+
+    fn update_panel(&self) {
+        if self.panel.borrow().is_some() {
+            self.show_panel();
+        }
+    }
+
+    fn latest_limits(&self) -> Option<Limits> {
+        self.limits.borrow().as_ref().and_then(LimitsWatch::latest)
     }
 
     /// La bandeja, fuera de su celda mientras se usa: hablar con el Explorador puede reentrar.
@@ -419,7 +453,7 @@ impl App {
         let Some(summary) = self.summary.get() else {
             return;
         };
-        let lines = panel_lines(&summary, &WindowsLocal);
+        let lines = panel_lines(&summary, self.latest_limits(), &WindowsLocal);
         let current = self.panel.borrow().as_ref().map(|p| p.lines().to_vec());
         if lines.is_empty() || current.as_ref() == Some(&lines) {
             return;
@@ -617,6 +651,8 @@ impl App {
     fn stop_worker(&self) {
         let worker = self.worker.take();
         drop(worker);
+        let limits = self.limits.take();
+        drop(limits);
     }
 
     /// Coloca la burbuja según la posición guardada, en el monitor que toque.
@@ -637,7 +673,11 @@ impl App {
     /// Dibuja y presenta si cambió el texto o la opacidad, o siempre con `force`.
     fn redraw(&self, force: bool) {
         let summary = self.summary.get();
-        let next = (bubble_text(summary.as_ref()), self.opacity());
+        let next = (
+            bubble_text(summary.as_ref()),
+            self.latest_limits(),
+            self.opacity(),
+        );
         if !force && self.drawn.borrow().as_ref() == Some(&next) {
             return;
         }
@@ -653,8 +693,9 @@ impl App {
         ) else {
             return;
         };
-        draw_bubble(&mut surface, &fonts, &next.0);
-        let shown = present(self.hwnd.get(), &surface, self.origin.get(), next.1);
+        let center = center_text(&next.0, next.1);
+        draw_bubble(&mut surface, &fonts, &center, next.1);
+        let shown = present(self.hwnd.get(), &surface, self.origin.get(), next.2);
         self.fonts.replace(Some(fonts));
         self.surface.replace(Some(surface));
         self.drawn.replace(shown.then_some(next));

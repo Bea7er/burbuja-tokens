@@ -1,6 +1,6 @@
 # Burbuja de Tokens
 
-Burbuja siempre visible para Windows 11 que muestra los tokens de Claude Code de hoy y de 7 días. Una sola usuaria, un solo PC.
+Burbuja siempre visible para Windows 11 que muestra cuánto se ha gastado del plan de Claude: el porcentaje de la sesión de 5 horas en el centro y dos anillos que se cierran al acercarse al límite (fuera la sesión, dentro la semana). El panel añade los tokens de Claude Code de hoy y de 7 días. Una sola usuaria, un solo PC.
 
 ## Commands
 
@@ -34,10 +34,13 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 
 **Camino de un dato.** Claude Code añade una línea a un `.jsonl` → `watch.rs` despierta el hilo → `scan.rs` lee desde el último byte consumido con `line_reader.rs` y `usage.rs` → `worker.rs` deja un `Summary` en la casilla y avisa → `app.rs` recibe `WM_APP_SUMMARY` → `render.rs` dibuja → `UpdateLayeredWindow`.
 
+**Camino de los porcentajes.** `limits.rs` ejecuta `claude -p /usage` en su propio hilo (cada 60 s con actividad, cada 5 min sin ella, 10 min tras un fallo), lee los dos porcentajes del texto y avisa con `WM_APP_LIMITS`. No gasta tokens. Mientras responde, Claude Code ocupa unos 265 MB durante unos 2 s; la burbuja, cerca de 1,3 MB.
+
 | Capa | Puede usar | Nunca |
 |---|---|---|
 | `line_reader`, `usage`, `format`, `geometry`, `drag` | biblioteca estándar, serde | `windows-sys`, `unsafe` |
 | `calendar`, `scan`, `state`, `watch`, `worker` | la capa anterior | ventanas, GDI |
+| `limits` | lanzar `claude -p /usage` y leer su salida | credenciales, red propia, ventanas |
 | `ipc` | Win32 para nombrar, enviar y medir | dibujar o crear ventanas |
 | `render`, `panel`, `tray`, `app` | todo lo anterior | leer registros o escribir estado |
 | `main.rs`, `bin/burbuja-cli.rs` | la biblioteca | lógica propia |
@@ -47,6 +50,7 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 | Colores y opacidades | `src/render.rs` |
 | Medidas y colocación | `src/geometry.rs` |
 | Qué línea cuenta | `classify` en `src/usage.rs` |
+| Texto de `/usage` | `parse_usage` en `src/limits.rs` |
 | Forma del estado | `src/state.rs`; si cambia, sube `SCHEMA` |
 | Comandos y JSON de `probe` | `src/ipc.rs` |
 | Menús | `src/tray.rs` |
@@ -66,12 +70,13 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 
 | Papel | Valor |
 |---|---|
-| Relleno | `#1F1E1D` al 94 % |
-| Anillo | `#D97757`, 1,5 px |
+| Relleno | `#2B2B2E` al 94 % |
+| Anillo de sesión y borde del panel | `#F2706C`; 3 px en la burbuja, 1,5 px en el panel |
+| Anillo semanal | `#F8BDB8`, 3 px |
 | Texto | `#FAF9F5` |
 | Texto secundario | `#B8B4A9` |
 
-Segoe UI Semibold 17 px y Segoe UI 11 px. Burbuja 72 px, margen 8, panel 232 × 136 con radio 10. Todo pasa por `geometry::scale`. Sin animaciones ni marcas de terceros.
+Segoe UI Semibold 12 px y Segoe UI 11 px. Burbuja 48 px, margen 8, panel 232 × 172 con radio 10. Todo pasa por `geometry::scale`. Sin animaciones ni marcas de terceros.
 
 ## Rules
 
@@ -82,10 +87,11 @@ Segoe UI Semibold 17 px y Segoe UI 11 px. Burbuja 72 px, margen 8, panel 232 × 
 
 ## Non-negotiable
 
-1. El total es entrada + salida + escritura de caché. La lectura de caché solo sale en el panel.
-2. Ante un formato no reconocido, «sin datos». Nunca una cifra dudosa.
-3. Nunca abrir `.credentials.json`, usar la red ni escribir bajo `%USERPROFILE%\.claude`.
-4. Nunca guardar, imprimir ni copiar a pruebas el contenido de los registros reales.
-5. Toda prueba con ventana usa `--state-dir` propio, para no tocar la burbuja en uso.
-6. El umbral de memoria (10 485 760 bytes) no se cambia ni se maquilla con `EmptyWorkingSet`.
-7. No implementar los no objetivos del blueprint (§1).
+1. El centro y los anillos salen solo de `/usage`. Si no se entiende la respuesta, «—» y anillos vacíos; nunca una estimación.
+2. El total de tokens es entrada + salida + escritura de caché. La lectura de caché solo sale en el panel.
+3. Ante un formato no reconocido, «sin datos». Nunca una cifra dudosa.
+4. Nunca abrir `.credentials.json`, abrir conexiones de red propias ni escribir bajo `%USERPROFILE%\.claude`.
+5. Nunca guardar, imprimir ni copiar a pruebas el contenido de los registros reales.
+6. Toda prueba con ventana usa `--state-dir` propio, para no tocar la burbuja en uso.
+7. El umbral de memoria (10 485 760 bytes) no se cambia ni se maquilla con `EmptyWorkingSet`.
+8. No implementar los no objetivos del blueprint (§1), salvo el porcentaje del plan, pedido por la usuaria el 2026-12-24.

@@ -18,6 +18,7 @@ pub mod drag;
 pub mod format;
 pub mod geometry;
 pub mod ipc;
+pub mod limits;
 pub mod line_reader;
 pub mod panel;
 pub mod render;

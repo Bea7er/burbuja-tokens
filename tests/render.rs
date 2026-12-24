@@ -1,13 +1,19 @@
 //! Píxeles y textos, sin ventanas.
 
 use burbuja::calendar::{FixedOffset, parse_rfc3339_ms};
+use burbuja::limits::Limits;
 use burbuja::render::{
-    BubbleText, FILL_ALPHA, Fonts, Surface, TEXT, bubble_text, draw_bubble, draw_panel, over,
-    panel_lines,
+    BubbleText, FILL_ALPHA, Fonts, Surface, TEXT, bubble_text, center_text, draw_bubble,
+    draw_panel, over, panel_lines,
 };
 use burbuja::scan::DataStatus;
 use burbuja::usage::Counts;
 use burbuja::worker::Summary;
+
+const LIMITS: Option<Limits> = Some(Limits {
+    session: 52,
+    week: 17,
+});
 
 /// Los mismos valores que `scripts/fixture_viva.py --reset`.
 fn summary(status: DataStatus) -> Summary {
@@ -39,10 +45,14 @@ fn text(main: &str, small: &str, main_is_small: bool) -> BubbleText {
     }
 }
 
-fn bubble(content: &BubbleText) -> Vec<u32> {
+fn bubble(content: &str) -> Vec<u32> {
+    bubble_with(content, LIMITS)
+}
+
+fn bubble_with(content: &str, limits: Option<Limits>) -> Vec<u32> {
     let fonts = Fonts::new(96).expect("fuentes");
-    let mut surface = Surface::new(72, 72).expect("superficie");
-    draw_bubble(&mut surface, &fonts, content);
+    let mut surface = Surface::new(48, 48).expect("superficie");
+    draw_bubble(&mut surface, &fonts, content, limits);
     surface.pixels().to_vec()
 }
 
@@ -54,7 +64,7 @@ fn channels(pixel: u32) -> (u32, u32, u32, u32) {
 
 /// Píxeles claros y opacos en la zona del texto que el anillo no toca.
 fn bright(pixels: &[u32]) -> usize {
-    let inside = (18..42).flat_map(|y| (10..62).map(move |x| (y * 72 + x) as usize));
+    let inside = (16..32).flat_map(|y| (9..39).map(move |x| (y * 48 + x) as usize));
     inside
         .map(|index| channels(pixels[index]))
         .filter(|(alpha, red, _, _)| *alpha >= 240 && *red > 200)
@@ -63,9 +73,9 @@ fn bright(pixels: &[u32]) -> usize {
 
 #[test]
 fn centro_y_esquina() {
-    let pixels = bubble(&text("", "", false));
-    assert_eq!(channels(pixels[36 * 72 + 36]).0, u32::from(FILL_ALPHA));
-    for corner in [0, 71, 71 * 72, 72 * 72 - 1] {
+    let pixels = bubble("");
+    assert_eq!(channels(pixels[24 * 48 + 24]).0, u32::from(FILL_ALPHA));
+    for corner in [0, 47, 47 * 48, 48 * 48 - 1] {
         assert_eq!(pixels[corner], 0);
     }
 }
@@ -73,27 +83,44 @@ fn centro_y_esquina() {
 #[test]
 fn premultiplicado_valido() {
     let fonts = Fonts::new(96).expect("fuentes");
-    let mut panel = Surface::new(232, 136).expect("superficie");
-    let lines = panel_lines(&summary(DataStatus::Ok), &FixedOffset(-180));
+    let mut panel = Surface::new(232, 172).expect("superficie");
+    let lines = panel_lines(&summary(DataStatus::Ok), LIMITS, &FixedOffset(-180));
     draw_panel(&mut panel, &fonts, &lines);
-    let burbuja = bubble(&bubble_text(Some(&summary(DataStatus::Ok))));
+    let burbuja = bubble("52%");
     for pixel in panel.pixels().iter().chain(&burbuja) {
         let (alpha, red, green, blue) = channels(*pixel);
         assert!(red.max(green).max(blue) <= alpha, "{pixel:#010x}");
     }
 }
 
+/// Píxeles del anillo exterior (radio 22,5) con color vivo, en 100 pasos de la vuelta.
+fn lit(limits: Option<Limits>) -> usize {
+    let pixels = bubble_with("", limits);
+    let is_lit = |step: &usize| {
+        let angle = (*step as f32 + 0.5) / 100.0 * std::f32::consts::TAU;
+        let (x, y) = (24.0 + 22.5 * angle.sin(), 24.0 - 22.5 * angle.cos());
+        channels(pixels[y as usize * 48 + x as usize]).1 > 150
+    };
+    (0..100).filter(is_lit).count()
+}
+
 #[test]
-fn anillo_presente() {
-    let pixels = bubble(&text("", "", false));
-    let (alpha, red, green, blue) = channels(pixels[36 * 72]);
-    assert!(alpha > 128 && red > green && green > blue);
+fn el_anillo_se_cierra_con_el_uso() {
+    let used = |session| Some(Limits { session, week: 0 });
+    assert_eq!((lit(None), lit(used(0)), lit(used(100))), (0, 0, 100));
+    for session in [25, 52, 90] {
+        let steps = lit(used(session)) as i32;
+        assert!(
+            (steps - i32::from(session)).abs() <= 2,
+            "{session}: {steps}"
+        );
+    }
 }
 
 #[test]
 fn el_texto_se_ve() {
-    assert!(bright(&bubble(&text("1,5 M", "7d 3,6 M", false))) > 0);
-    assert_eq!(bright(&bubble(&text("", "", false))), 0);
+    assert!(bright(&bubble("52%")) > 0);
+    assert_eq!(bright(&bubble("")), 0);
 }
 
 #[test]
@@ -130,10 +157,25 @@ fn lineas_del_panel() {
         "Salida | 200 k | 280 k",
         "Escritura caché | 320 k | 1,3 M",
         "Lectura caché | 45,0 M | 108 M",
+        "Límite 5 horas | 52 %",
+        "Límite semanal | 17 %",
         "Actualizado 14:32",
     ];
-    assert_eq!(panel_lines(&summary(DataStatus::Ok), &offset), expected);
-    let no_data = panel_lines(&summary(DataStatus::NoData), &offset);
+    assert_eq!(
+        panel_lines(&summary(DataStatus::Ok), LIMITS, &offset),
+        expected
+    );
+    let no_data = panel_lines(&summary(DataStatus::NoData), LIMITS, &offset);
     assert_eq!(no_data, ["Formato de registros no reconocido"]);
-    assert!(panel_lines(&summary(DataStatus::Loading), &offset).is_empty());
+    assert!(panel_lines(&summary(DataStatus::Loading), LIMITS, &offset).is_empty());
+}
+
+#[test]
+fn el_centro_es_el_porcentaje_de_la_sesion() {
+    let ok = bubble_text(Some(&summary(DataStatus::Ok)));
+    let no_data = bubble_text(Some(&summary(DataStatus::NoData)));
+    assert_eq!(center_text(&ok, LIMITS), "52%");
+    assert_eq!(center_text(&no_data, LIMITS), "52%");
+    assert_eq!(center_text(&ok, None), "—");
+    assert_eq!(center_text(&no_data, None), "sin datos");
 }

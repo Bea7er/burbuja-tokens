@@ -13,6 +13,29 @@
 
 ---
 
+## 0. Cambios tras la versión 1 (2026-12-24)
+
+Pedidos por la usuaria al probar la burbuja. **Donde contradigan al resto del documento, manda esta sección.** Lo demás se conserva como se construyó; los bloques de §9 y §19 son los de la versión 1, así que los ficheros actuales del repositorio son la referencia.
+
+| Tema | Versión 1 | Ahora |
+|---|---|---|
+| Centro de la burbuja | Tokens de hoy y de 7 días | Porcentaje usado de la sesión de 5 horas; «—» si no se conoce |
+| Anillos | Uno decorativo | Dos de 3 px que se cierran desde las 12 en sentido horario: fuera la sesión, dentro la semana |
+| Tamaño | 72 px; panel 232 × 136 | 48 px; panel 232 × 172, con dos filas más: `Límite 5 horas` y `Límite semanal` |
+| Fuente principal | 17 px | 12 px |
+| Colores | `FILL` `#1F1E1D`, `RING` `#D97757` | `FILL` `#2B2B2E`, `RING` `#F2706C`, `WEEK` `#F8BDB8` |
+| Porcentaje del plan (§1) | No objetivo | Objetivo |
+
+**Fuente del porcentaje.** `src/limits.rs` ejecuta `claude -p /usage`, el Claude Code instalado, y lee las líneas `Current session:` y `Current week (all models):`. No gasta tokens y las credenciales las maneja solo Claude Code. Consulta cada 60 s con actividad en los registros, cada 5 min sin ella y a los 10 min de un fallo. Riesgo: una actualización puede cambiar ese texto; entonces se ven «—» y anillos vacíos.
+
+**Contraste** sobre `FILL` opaco y en el caso peor (94 % sobre blanco): `TEXT` 13,4 y 11,1; `TEXT_MUTED` 6,8 y 5,7; `RING` 4,9 y 4,1; `WEEK` 8,7 y 7,2.
+
+**Memoria medida.** Burbuja: unos 1,3 MB privados. Claude Code mientras responde: hasta 265 MB de conjunto de trabajo durante unos 2 s; el umbral de 10 MB se aplica al proceso de la burbuja.
+
+**`probe`.** `AppReport` gana `center_text`, `session_percent` y `week_percent`. `today_text` y `week_text` conservan los tokens, que ya no se dibujan en la burbuja.
+
+---
+
 ## 1. Project Overview & Non-Goals
 
 ### Vision
@@ -3407,6 +3430,7 @@ Los avisos no se toleran: `clippy` los trata como errores.
 | 11 | Binario `burbuja-cli` aparte | Consola en el mismo `.exe` | El principal es del subsistema `windows` y los gates necesitan stdout y códigos | Nunca |
 | 12 | Opacidad completa al pasar el ratón aunque esté inactiva | Mantener el 55 % | Al 55 % el contraste baja del mínimo | La usuaria prefiriera lo contrario |
 | 13 | El icono de bandeja está siempre | Solo en segundo plano | Con un único sitio donde buscarla no se pierde | Estorbara |
+| 15 | Porcentaje del plan con `claude -p /usage` (2026-12-24, cambia la decisión 4) | Estimarlo con los tokens; leer las credenciales | Dato real de la cuenta, sin gastar tokens ni tocar credenciales | Claude Code dejara de ofrecerlo |
 | 14 | Colores fijos oscuros | Seguir el tema de Windows | Flota sobre cualquier fondo | Se pidiera un tema claro |
 
 ### 20.4 What to build next
