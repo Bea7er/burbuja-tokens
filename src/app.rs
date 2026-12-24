@@ -87,6 +87,8 @@ struct App {
     drawn: RefCell<Option<(BubbleText, Option<Limits>, u8)>>,
     limits: RefCell<Option<LimitsWatch>>,
     follow: Follow,
+    /// A la espera del programa: sin burbuja, sin icono y sin consultas.
+    resting: Cell<bool>,
     snapshots: Cell<u64>,
     drag: Cell<Drag>,
     /// Identificador de la instancia; da nombre a la clase del panel.
@@ -139,6 +141,7 @@ pub fn run(options: Options) -> Result<(), String> {
         drawn: RefCell::default(),
         limits: RefCell::default(),
         follow: Follow::new(options.follow),
+        resting: Cell::new(true),
         snapshots: Cell::default(),
         drag: Cell::default(),
         instance: id.clone(),
@@ -152,8 +155,6 @@ pub fn run(options: Options) -> Result<(), String> {
     if app.follow.is_open() || !options.hidden {
         app.show();
     }
-    app.tray.replace(Some(Tray::new(hwnd, app.dpi.get())));
-    app.update_tip();
 
     let target = hwnd as isize; // HWND no es `Send`; el hilo solo conoce esta función
     let config = WorkerConfig {
@@ -519,7 +520,12 @@ impl App {
     }
 
     fn show(&self) {
-        self.start_limits();
+        if self.resting.replace(false) {
+            let tray = Tray::new(self.hwnd.get(), self.dpi.get());
+            self.tray.replace(Some(tray));
+            self.update_tip();
+            self.start_limits();
+        }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         // SAFETY: `hwnd` es nuestra ventana; no se activa.
         unsafe {
@@ -534,18 +540,18 @@ impl App {
         unsafe { ShowWindow(self.hwnd.get(), SW_HIDE) };
     }
 
-    /// Oculta y sin consultar los límites hasta que se vuelva a mostrar.
+    /// No deja nada a la vista, tampoco el icono, hasta que se vuelva a mostrar.
     fn rest(&self) {
+        self.resting.set(true);
         self.hide();
+        let tray = self.tray.take();
+        drop(tray);
         let limits = self.limits.take();
         drop(limits);
         self.redraw(false); // al volver, «—» hasta la primera respuesta
     }
 
     fn start_limits(&self) {
-        if self.limits.borrow().is_some() {
-            return;
-        }
         let target = self.hwnd.get() as isize;
         let notify = move || {
             // SAFETY: publicar en una ventana ya destruida solo devuelve error.

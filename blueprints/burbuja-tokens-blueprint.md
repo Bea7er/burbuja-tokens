@@ -26,7 +26,7 @@ Pedidos por la usuaria al probar la burbuja. **Donde contradigan al resto del do
 | Colores | `FILL` `#1F1E1D`, `RING` `#D97757` | `FILL` `#2B2B2E`, `RING` `#F2706C`, `WEEK` `#F8BDB8` |
 | Porcentaje del plan (§1) | No objetivo | Objetivo |
 | Arranque con Windows (§1) | No objetivo | Acceso directo en la carpeta Inicio: `burbuja.exe --hidden` |
-| Cuándo se ve | Siempre | Aparece y desaparece con la ventana de Claude (`src/follow.rs`, cada segundo). Abierta a mano sin Claude, se queda |
+| Cuándo se ve | Siempre | Aparece y desaparece, icono de la bandeja incluido, con la ventana de Claude (`src/follow.rs`, cada segundo). Abierta a mano sin Claude, se queda |
 
 **Fuente del porcentaje.** `src/limits.rs` ejecuta `claude -p /usage`, el Claude Code instalado, y lee las líneas `Current session:` y `Current week (all models):`. No gasta tokens y las credenciales las maneja solo Claude Code. Consulta cada 60 s con actividad en los registros, cada 5 min sin ella y a los 10 min de un fallo. Riesgo: una actualización puede cambiar ese texto; entonces se ven «—» y anillos vacíos.
 

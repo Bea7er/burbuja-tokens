@@ -32,12 +32,14 @@ def cli(*args):
 
 
 def visible():
-    return json.loads(cli("--wait-ms", "10000").stdout)["visible"]
+    """La burbuja y su icono de la bandeja aparecen y desaparecen juntos."""
+    informe = json.loads(cli("--wait-ms", "10000").stdout)
+    return informe["visible"], informe["app"]["tray"]
 
 
 def espera(valor, que):
     fin = time.time() + 6
-    while visible() != valor:
+    while visible() != (valor, valor):
         assert time.time() < fin, f"FALLO: {que}"
         time.sleep(0.2)
     print("bien:", que, flush=True)
@@ -70,7 +72,7 @@ def main():
         ordena("ocultar")
         espera(False, "desaparece al cerrarlo a la bandeja")
         informe = json.loads(cli().stdout)["app"]
-        assert informe["session_percent"] is None and informe["tray"]
+        assert informe["session_percent"] is None
         ordena("ver")
         espera(True, "vuelve al reabrirlo")
         ventana.stdin.write("fin\n")

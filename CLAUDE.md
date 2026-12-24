@@ -38,7 +38,7 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 
 **Camino de los porcentajes.** `limits.rs` ejecuta `claude -p /usage` en su propio hilo (cada 60 s con actividad, cada 5 min sin ella, 10 min tras un fallo), lee los dos porcentajes del texto y avisa con `WM_APP_LIMITS`. No gasta tokens. Mientras responde, Claude Code ocupa unos 265 MB durante unos 2 s; la burbuja, cerca de 1,3 MB.
 
-**Cuándo se ve.** `follow.rs` mira cada segundo si `claude.exe` tiene una ventana visible (minimizada cuenta; en la bandeja, no). Al abrirse, la burbuja se muestra; al cerrarse, se oculta y deja de consultar `/usage`. `--hidden` la arranca oculta si Claude no está abierto: así la lanza el acceso directo de Inicio de Windows.
+**Cuándo se ve.** `follow.rs` mira cada segundo si `claude.exe` tiene una ventana visible (minimizada cuenta; en la bandeja, no). Al abrirse, la burbuja se muestra; al cerrarse, desaparecen la burbuja y su icono de la bandeja y deja de consultar `/usage`; el proceso sigue a la espera. `--hidden` la arranca oculta si Claude no está abierto: así la lanza el acceso directo de Inicio de Windows.
 
 | Capa | Puede usar | Nunca |
 |---|---|---|
