@@ -1,0 +1,13 @@
+//! Lógica compartida por `burbuja.exe` y `burbuja-cli.exe`.
+
+// HWND, HDC y HFONT son punteros para el compilador, pero aquí son identificadores opacos
+// que solo se entregan a Win32; nunca se desreferencian.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
+
+/// Versión declarada en `Cargo.toml`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Línea que imprimen ambos binarios con `--version`.
+pub fn version_line(binary: &str) -> String {
+    format!("{binary} {VERSION}")
+}
