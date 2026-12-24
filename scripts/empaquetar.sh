@@ -29,6 +29,6 @@ with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
     for f in ficheros:
         z.write(f, f"burbuja-de-tokens/{f.name}")
 huella = hashlib.sha256(destino.read_bytes()).hexdigest()
-Path(f"{destino}.sha256").write_text(f"{huella}  {destino.name}\n", "utf-8")
+Path(f"{destino}.sha256").write_text(f"{huella}  {destino.name}\n", "utf-8", newline="\n")
 print(destino, destino.stat().st_size, "bytes")
 PY
