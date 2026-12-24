@@ -17,24 +17,40 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
+use windows_sys::Win32::UI::Shell::NIN_SELECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::calendar::{WindowsLocal, now_ms, timezone_key};
 use crate::drag::Drag;
-use crate::geometry::{BUBBLE_PX, Edge, MARGIN_PX, Point, place, scale, snap};
+use crate::geometry::{BUBBLE_PX, Edge, MARGIN_PX, Point, Rect, place, scale, snap};
 use crate::ipc;
-use crate::render::{BubbleText, Fonts, OPACITY_FULL, Surface, bubble_text, draw_bubble, present};
+use crate::panel::Panel;
+use crate::render::{
+    BubbleText, Fonts, OPACITY_DIMMED, OPACITY_FULL, Surface, bubble_text, draw_bubble,
+    panel_lines, present,
+};
 use crate::scan::DataStatus;
 use crate::state::{self, Position};
+use crate::tray::{
+    BUBBLE_MENU, MENU_HIDE, MENU_QUIT, MENU_SHOW, TRAY_MENU, Tray, WM_APP_TRAY, show_menu,
+};
 use crate::worker::{Summary, Worker, WorkerConfig, WorkerMsg};
 
 const WM_APP_SUMMARY: u32 = WM_APP + 1;
 const WM_APP_QUIT: u32 = WM_APP + 3;
+/// Intro o espacio sobre el icono de la bandeja.
+const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
+
+const TIMER_HOVER: usize = 1;
+const HOVER_DELAY_MS: u32 = 300;
 
 const REFRESH_MIN_MS: u64 = 1_000;
 const RESCAN_MS: u64 = 60_000;
@@ -62,6 +78,14 @@ struct App {
     drawn: RefCell<Option<(BubbleText, u8)>>,
     snapshots: Cell<u64>,
     drag: Cell<Drag>,
+    /// Identificador de la instancia; da nombre a la clase del panel.
+    instance: String,
+    /// Mensaje registrado con el que el Explorador avisa de que se reinició.
+    taskbar_created: u32,
+    tray: RefCell<Option<Tray>>,
+    panel: RefCell<Option<Panel>>,
+    /// El ratón está encima (o lo finge `HOVER_ON`).
+    hovering: Cell<bool>,
 }
 
 /// Reserva de la instancia; se suelta al final de `run`.
@@ -104,10 +128,17 @@ pub fn run(options: Options) -> Result<(), String> {
         drawn: RefCell::default(),
         snapshots: Cell::default(),
         drag: Cell::default(),
+        instance: id.clone(),
+        taskbar_created: ipc::registered_message("TaskbarCreated"),
+        tray: RefCell::default(),
+        panel: RefCell::default(),
+        hovering: Cell::default(),
     });
     let hwnd = create_window(&id, &app)?;
     app.relocate();
     app.show();
+    app.tray.replace(Some(Tray::new(hwnd, app.dpi.get())));
+    app.update_tip();
 
     let target = hwnd as isize; // HWND no es `Send`; el hilo solo conoce esta función
     let config = WorkerConfig {
@@ -243,6 +274,24 @@ impl App {
             WM_LBUTTONDOWN => self.press(),
             WM_MOUSEMOVE => self.mouse_move(),
             WM_LBUTTONUP => self.release(),
+            WM_TIMER if wparam == TIMER_HOVER => {
+                self.cancel_hover_timer();
+                if self.hovering.get() && self.drag.get() == Drag::Idle {
+                    self.show_panel();
+                }
+            }
+            WM_MOUSELEAVE => self.hover_off(),
+            WM_RBUTTONUP => {
+                self.cancel_hover_timer();
+                self.hide_panel();
+                self.open_menu(&BUBBLE_MENU);
+            }
+            // Con la versión 4 el suceso va en la palabra baja de `lParam`.
+            WM_APP_TRAY => match lparam as u32 & 0xFFFF {
+                NIN_SELECT | NIN_KEYSELECT => self.show(),
+                WM_CONTEXTMENU => self.open_menu(&TRAY_MENU),
+                _ => {}
+            },
             // Captura robada a mitad de arrastre; tras soltar normalmente ya no queda nada.
             WM_CAPTURECHANGED => self.end_drag(),
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
@@ -252,8 +301,16 @@ impl App {
                 }
             }
             WM_ENDSESSION if wparam != 0 => self.stop_worker(),
-            // SAFETY: solo pide el fin del bucle de este hilo.
-            WM_DESTROY => unsafe { PostQuitMessage(0) },
+            WM_DESTROY => {
+                self.hide_panel();
+                drop(self.tray.take());
+                // SAFETY: solo pide el fin del bucle de este hilo.
+                unsafe { PostQuitMessage(0) };
+            }
+            _ if message == self.taskbar_created => {
+                self.with_tray(Tray::restore);
+                self.update_tip();
+            }
             _ if message == ipc::command_message() => return Some(self.command(wparam, lparam)),
             _ => return None,
         }
@@ -274,6 +331,12 @@ impl App {
             ipc::QUIT => unsafe {
                 PostMessageW(self.hwnd.get(), WM_APP_QUIT, 0, 0);
             },
+            ipc::HOVER_ON => {
+                self.hovering.set(true);
+                self.redraw(false);
+                self.show_panel();
+            }
+            ipc::HOVER_OFF => self.hover_off(),
             ipc::DRAG => self.drag_to(ipc::unpack_point(data)),
             _ => return 0,
         }
@@ -289,32 +352,138 @@ impl App {
         };
         let drawn = self.drawn.borrow().clone();
         let (text, opacity) = drawn.unwrap_or_else(|| (bubble_text(None), OPACITY_FULL));
+        let panel = self.panel.borrow();
+        let tray = self.tray.borrow();
         ipc::AppReport {
             status: status.to_owned(),
             today_text: text.main,
             week_text: text.small,
+            panel_visible: panel.is_some(),
+            panel_lines: panel
+                .as_ref()
+                .map_or_else(Vec::new, |panel| panel.lines().to_vec()),
+            dimmed: opacity == OPACITY_DIMMED,
             opacity,
+            tray: tray.as_ref().is_some_and(Tray::is_present),
+            tray_adds: tray.as_ref().map_or(0, Tray::adds),
             snapshots: self.snapshots.get(),
             scan_ms: summary.map_or(0, |summary| summary.scan_ms),
-            ..Default::default()
         }
     }
 
     fn take_summary(&self) {
         let latest = self.worker.borrow().as_ref().and_then(Worker::latest);
         if latest.is_some() {
-            self.summary.set(latest);
+            let before = bubble_text(self.summary.replace(latest).as_ref());
             self.snapshots.set(self.snapshots.get() + 1);
             self.redraw(false);
+            if before != bubble_text(latest.as_ref()) {
+                self.update_tip();
+            }
+            if self.panel.borrow().is_some() {
+                self.show_panel();
+            }
+        }
+    }
+
+    /// La bandeja, fuera de su celda mientras se usa: hablar con el Explorador puede reentrar.
+    fn with_tray(&self, action: impl FnOnce(&mut Tray)) {
+        if let Some(mut tray) = self.tray.take() {
+            action(&mut tray);
+            self.tray.replace(Some(tray));
+        }
+    }
+
+    fn update_tip(&self) {
+        let summary = self.summary.get();
+        let text = bubble_text(summary.as_ref());
+        let tip = match summary.map(|summary| summary.status) {
+            Some(DataStatus::Ok) => format!("Burbuja de Tokens: {} hoy", text.main),
+            Some(DataStatus::NoData) => format!("Burbuja de Tokens: {}", text.main),
+            None | Some(DataStatus::Loading) => format!("Burbuja de Tokens: {}", text.small),
+        };
+        self.with_tray(|tray| tray.set_tip(&tip));
+    }
+
+    fn open_menu(&self, items: &[(u32, &str)]) {
+        match show_menu(self.hwnd.get(), items, cursor_position()) {
+            Some(MENU_HIDE) => self.hide(),
+            Some(MENU_SHOW) => self.show(),
+            Some(MENU_QUIT) => self.quit(),
+            _ => {}
+        }
+    }
+
+    /// Muestra el panel o lo pone al día. Mientras se lee no hay nada que enseñar.
+    fn show_panel(&self) {
+        let Some(summary) = self.summary.get() else {
+            return;
+        };
+        let lines = panel_lines(&summary, &WindowsLocal);
+        let current = self.panel.borrow().as_ref().map(|p| p.lines().to_vec());
+        if lines.is_empty() || current.as_ref() == Some(&lines) {
+            return;
+        }
+        let Point { x, y } = self.center();
+        // SAFETY: sin punteros.
+        let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+        let Some((work, _)) = ipc::monitor_info(monitor) else {
+            return;
+        };
+        let (dpi, corner) = (self.dpi.get(), self.origin.get());
+        let size = scale(BUBBLE_PX, dpi);
+        let bubble = Rect {
+            left: corner.x,
+            top: corner.y,
+            right: corner.x + size,
+            bottom: corner.y + size,
+        };
+        let edge = self.position.borrow().edge;
+        let class = ipc::panel_class(&self.instance);
+        let panel = Panel::show(&class, lines, bubble, edge, work, dpi);
+        // El anterior se destruye después de enseñar el nuevo, y ya fuera de la celda.
+        let previous = self.panel.replace(panel);
+        drop(previous);
+    }
+
+    fn hide_panel(&self) {
+        let panel = self.panel.take();
+        drop(panel);
+    }
+
+    fn hover_off(&self) {
+        self.cancel_hover_timer();
+        self.hovering.set(false);
+        self.hide_panel();
+        self.redraw(false);
+    }
+
+    fn cancel_hover_timer(&self) {
+        // SAFETY: `hwnd` es nuestra ventana; si no hay temporizador no pasa nada.
+        unsafe { KillTimer(self.hwnd.get(), TIMER_HOVER) };
+    }
+
+    /// Atenuada si no hay actividad, salvo con el ratón encima.
+    fn opacity(&self) -> u8 {
+        let idle = self.summary.get().is_some_and(|summary| summary.idle);
+        if idle && !self.hovering.get() {
+            OPACITY_DIMMED
+        } else {
+            OPACITY_FULL
         }
     }
 
     fn show(&self) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         // SAFETY: `hwnd` es nuestra ventana; no se activa.
-        unsafe { ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE) };
+        unsafe {
+            ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE);
+            SetWindowPos(self.hwnd.get(), HWND_TOPMOST, 0, 0, 0, 0, flags);
+        }
     }
 
     fn hide(&self) {
+        self.hover_off();
         // SAFETY: `hwnd` es nuestra ventana.
         unsafe { ShowWindow(self.hwnd.get(), SW_HIDE) };
     }
@@ -325,15 +494,37 @@ impl App {
     }
 
     fn press(&self) {
-        let mut drag = self.drag.get();
-        drag.press(cursor_position(), self.origin.get());
-        self.drag.set(drag);
+        self.grab(cursor_position());
         // SAFETY: `hwnd` es nuestra ventana.
         unsafe { SetCapture(self.hwnd.get()) };
     }
 
+    /// Empieza un posible arrastre; el panel estorbaría.
+    fn grab(&self, cursor: Point) {
+        self.cancel_hover_timer();
+        self.hide_panel();
+        let mut drag = self.drag.get();
+        drag.press(cursor, self.origin.get());
+        self.drag.set(drag);
+    }
+
     fn mouse_move(&self) {
-        self.drag_cursor(cursor_position());
+        if self.drag.get() != Drag::Idle {
+            self.drag_cursor(cursor_position());
+        } else if !self.hovering.replace(true) {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd.get(),
+                dwHoverTime: 0,
+            };
+            // SAFETY: `track` es local y `hwnd` es nuestra ventana.
+            unsafe {
+                TrackMouseEvent(&mut track);
+                SetTimer(self.hwnd.get(), TIMER_HOVER, HOVER_DELAY_MS, None);
+            }
+            self.redraw(false);
+        }
     }
 
     fn release(&self) {
@@ -383,9 +574,7 @@ impl App {
     /// El comando `DRAG`: el mismo recorrido que el ratón, hasta dejar la esquina en `to`.
     fn drag_to(&self, to: (i32, i32)) {
         let (corner, center) = (self.origin.get(), self.center());
-        let mut drag = self.drag.get();
-        drag.press(center, corner);
-        self.drag.set(drag);
+        self.grab(center);
         self.drag_cursor(Point {
             x: center.x + to.0 - corner.x,
             y: center.y + to.1 - corner.y,
@@ -448,7 +637,7 @@ impl App {
     /// Dibuja y presenta si cambió el texto o la opacidad, o siempre con `force`.
     fn redraw(&self, force: bool) {
         let summary = self.summary.get();
-        let next = (bubble_text(summary.as_ref()), OPACITY_FULL);
+        let next = (bubble_text(summary.as_ref()), self.opacity());
         if !force && self.drawn.borrow().as_ref() == Some(&next) {
             return;
         }
