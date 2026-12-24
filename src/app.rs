@@ -30,6 +30,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::calendar::{WindowsLocal, now_ms, timezone_key};
 use crate::drag::Drag;
+use crate::follow::Follow;
 use crate::geometry::{BUBBLE_PX, Edge, MARGIN_PX, Point, Rect, place, scale, snap};
 use crate::ipc;
 use crate::limits::{Limits, LimitsWatch};
@@ -53,6 +54,8 @@ const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 
 const TIMER_HOVER: usize = 1;
 const HOVER_DELAY_MS: u32 = 300;
+const TIMER_FOLLOW: usize = 2;
+const FOLLOW_MS: u32 = 1_000;
 
 const REFRESH_MIN_MS: u64 = 1_000;
 const RESCAN_MS: u64 = 60_000;
@@ -64,6 +67,10 @@ pub struct Options {
     pub root: PathBuf,
     pub state_dir: PathBuf,
     pub dim_after_ms: i64,
+    /// Programa cuya ventana sigue la burbuja.
+    pub follow: String,
+    /// Empezar oculta si ese programa no está abierto.
+    pub hidden: bool,
 }
 
 struct App {
@@ -79,6 +86,7 @@ struct App {
     /// Lo último dibujado: evita redibujar.
     drawn: RefCell<Option<(BubbleText, Option<Limits>, u8)>>,
     limits: RefCell<Option<LimitsWatch>>,
+    follow: Follow,
     snapshots: Cell<u64>,
     drag: Cell<Drag>,
     /// Identificador de la instancia; da nombre a la clase del panel.
@@ -130,6 +138,7 @@ pub fn run(options: Options) -> Result<(), String> {
         origin: Cell::default(),
         drawn: RefCell::default(),
         limits: RefCell::default(),
+        follow: Follow::new(options.follow),
         snapshots: Cell::default(),
         drag: Cell::default(),
         instance: id.clone(),
@@ -140,7 +149,9 @@ pub fn run(options: Options) -> Result<(), String> {
     });
     let hwnd = create_window(&id, &app)?;
     app.relocate();
-    app.show();
+    if app.follow.is_open() || !options.hidden {
+        app.show();
+    }
     app.tray.replace(Some(Tray::new(hwnd, app.dpi.get())));
     app.update_tip();
 
@@ -164,13 +175,8 @@ pub fn run(options: Options) -> Result<(), String> {
     app.worker
         .replace(Some(worker.map_err(|error| error.to_string())?));
 
-    let notify = move || {
-        // SAFETY: publicar en una ventana ya destruida solo devuelve error.
-        unsafe { PostMessageW(target as HWND, WM_APP_LIMITS, 0, 0) };
-    };
-    // Sin los límites la burbuja sigue siendo útil: se quedan las guías vacías.
-    app.limits
-        .replace(LimitsWatch::start(app.state_dir.clone(), Box::new(notify)).ok());
+    // SAFETY: `hwnd` es nuestra ventana; el temporizador muere con ella.
+    unsafe { SetTimer(hwnd, TIMER_FOLLOW, FOLLOW_MS, None) };
 
     let outcome = message_loop();
     app.stop_worker();
@@ -296,6 +302,11 @@ impl App {
                     self.show_panel();
                 }
             }
+            WM_TIMER if wparam == TIMER_FOLLOW => match self.follow.change() {
+                Some(true) => self.show(),
+                Some(false) => self.rest(),
+                None => {}
+            },
             WM_MOUSELEAVE => self.hover_off(),
             WM_RBUTTONUP => {
                 self.cancel_hover_timer();
@@ -508,6 +519,7 @@ impl App {
     }
 
     fn show(&self) {
+        self.start_limits();
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         // SAFETY: `hwnd` es nuestra ventana; no se activa.
         unsafe {
@@ -520,6 +532,28 @@ impl App {
         self.hover_off();
         // SAFETY: `hwnd` es nuestra ventana.
         unsafe { ShowWindow(self.hwnd.get(), SW_HIDE) };
+    }
+
+    /// Oculta y sin consultar los límites hasta que se vuelva a mostrar.
+    fn rest(&self) {
+        self.hide();
+        let limits = self.limits.take();
+        drop(limits);
+        self.redraw(false); // al volver, «—» hasta la primera respuesta
+    }
+
+    fn start_limits(&self) {
+        if self.limits.borrow().is_some() {
+            return;
+        }
+        let target = self.hwnd.get() as isize;
+        let notify = move || {
+            // SAFETY: publicar en una ventana ya destruida solo devuelve error.
+            unsafe { PostMessageW(target as HWND, WM_APP_LIMITS, 0, 0) };
+        };
+        // Sin los límites la burbuja sigue siendo útil: se quedan las guías vacías.
+        self.limits
+            .replace(LimitsWatch::start(self.state_dir.clone(), Box::new(notify)).ok());
     }
 
     fn quit(&self) {

@@ -18,6 +18,8 @@ Git Bash, desde la raíz del proyecto. La ruta tiene un espacio: entrecomíllala
 | Burbuja de prueba | `./target/release/burbuja.exe --root target/pruebas/raiz --state-dir target/pruebas/estado &` |
 | Inspeccionarla | `./target/release/burbuja-cli.exe probe --state-dir target/pruebas/estado` |
 | Cerrarla | `./target/release/burbuja-cli.exe probe quit --state-dir target/pruebas/estado` |
+| Aparecer y desaparecer con un programa | `python scripts/probar_seguimiento.py` |
+| Arranque con Windows, tras instalar (PowerShell; `-Quitar` lo deshace) | `scripts\arranque.ps1` |
 | Aceptación (memoria, CPU) | `bash scripts/aceptacion.sh` |
 | Cerrar toda burbuja de prueba (antes de recompilar) | `bash scripts/cerrar_prueba.sh` |
 | Entregar en `%USERPROFILE%\.burbuja\bin` (pide permiso: cierra la burbuja en uso) | `bash scripts/instalar.sh` |
@@ -36,11 +38,14 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 
 **Camino de los porcentajes.** `limits.rs` ejecuta `claude -p /usage` en su propio hilo (cada 60 s con actividad, cada 5 min sin ella, 10 min tras un fallo), lee los dos porcentajes del texto y avisa con `WM_APP_LIMITS`. No gasta tokens. Mientras responde, Claude Code ocupa unos 265 MB durante unos 2 s; la burbuja, cerca de 1,3 MB.
 
+**Cuándo se ve.** `follow.rs` mira cada segundo si `claude.exe` tiene una ventana visible (minimizada cuenta; en la bandeja, no). Al abrirse, la burbuja se muestra; al cerrarse, se oculta y deja de consultar `/usage`. `--hidden` la arranca oculta si Claude no está abierto: así la lanza el acceso directo de Inicio de Windows.
+
 | Capa | Puede usar | Nunca |
 |---|---|---|
 | `line_reader`, `usage`, `format`, `geometry`, `drag` | biblioteca estándar, serde | `windows-sys`, `unsafe` |
 | `calendar`, `scan`, `state`, `watch`, `worker` | la capa anterior | ventanas, GDI |
 | `limits` | lanzar `claude -p /usage` y leer su salida | credenciales, red propia, ventanas |
+| `follow` | Win32 para mirar si un programa tiene ventana | leer su contenido o tocarla |
 | `ipc` | Win32 para nombrar, enviar y medir | dibujar o crear ventanas |
 | `render`, `panel`, `tray`, `app` | todo lo anterior | leer registros o escribir estado |
 | `main.rs`, `bin/burbuja-cli.rs` | la biblioteca | lógica propia |
@@ -94,4 +99,4 @@ Segoe UI Semibold 12 px y Segoe UI 11 px. Burbuja 48 px, margen 8, panel 232 × 
 5. Nunca guardar, imprimir ni copiar a pruebas el contenido de los registros reales.
 6. Toda prueba con ventana usa `--state-dir` propio, para no tocar la burbuja en uso.
 7. El umbral de memoria (10 485 760 bytes) no se cambia ni se maquilla con `EmptyWorkingSet`.
-8. No implementar los no objetivos del blueprint (§1), salvo el porcentaje del plan, pedido por la usuaria el 2026-12-24.
+8. No implementar los no objetivos del blueprint (§1), salvo el porcentaje del plan, y el arranque con Windows, pedidos por la usuaria el 2026-12-24.
