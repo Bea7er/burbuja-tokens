@@ -17,4 +17,5 @@ pub mod format;
 pub mod geometry;
 pub mod line_reader;
 pub mod scan;
+pub mod state;
 pub mod usage;

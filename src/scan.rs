@@ -9,8 +9,9 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
-use crate::calendar::{DAY_MS, LocalDay, UtcOffset, local_day};
+use crate::calendar::{DAY_MS, LocalDay, UtcOffset, format_day, local_day, parse_day};
 use crate::line_reader::{LineEnd, LineReader};
+use crate::state::{FileState, Position, RecentId, SCHEMA, State};
 use crate::usage::{Counts, LineOutcome, RecentIds, UsageRecord, parse_line};
 
 /// Un fichero sin cambios desde hace más tiempo no puede aportar nada a los 7 días.
@@ -63,7 +64,7 @@ pub fn walk_logs(root: &Path) -> Result<Vec<LogFile>, ScanError> {
     let mut open = Some(first);
     let mut folders = Vec::new();
     loop {
-        for entry in open.into_iter().flatten().flatten() {
+        for entry in open.into_iter().flatten().map_while(Result::ok) {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
@@ -238,6 +239,66 @@ impl Ledger {
 
     pub fn file_count(&self) -> usize {
         self.files.len()
+    }
+
+    /// Ledger vacío si `tz` o `root` no coinciden con los actuales.
+    pub fn from_state(state: &State, root: &str, tz: &str) -> Ledger {
+        if state.root != root || state.tz != tz {
+            return Ledger::default();
+        }
+        let files = state.files.iter().map(|file| {
+            let recent = file.recent.iter().map(|id| (id.hash, id.counts));
+            let ledger = FileLedger {
+                offset: file.offset,
+                size: file.size,
+                mtime_ms: file.mtime_ms,
+                usage_lines: file.usage_lines,
+                bad_lines: file.bad_lines,
+                recent: RecentIds::from_entries(recent),
+            };
+            (file.path.clone(), ledger)
+        });
+        let days = state.days.iter();
+        Ledger {
+            files: files.collect(),
+            days: days
+                .filter_map(|(day, counts)| Some((parse_day(day)?, *counts)))
+                .collect(),
+            usage_lines: state.usage_lines,
+            unique_ids: state.unique_ids,
+            bad_lines: state.bad_lines,
+        }
+    }
+
+    pub fn to_state(&self, root: &str, tz: &str, position: Option<Position>) -> State {
+        let files = self.files.iter().map(|(path, file)| {
+            let recent = file.recent.entries();
+            FileState {
+                path: path.clone(),
+                offset: file.offset,
+                size: file.size,
+                mtime_ms: file.mtime_ms,
+                usage_lines: file.usage_lines,
+                bad_lines: file.bad_lines,
+                recent: recent
+                    .map(|&(hash, counts)| RecentId { hash, counts })
+                    .collect(),
+            }
+        });
+        let days = self.days.iter();
+        State {
+            schema: SCHEMA,
+            tz: tz.to_owned(),
+            root: root.to_owned(),
+            position,
+            files: files.collect(),
+            days: days
+                .map(|(day, counts)| (format_day(*day), *counts))
+                .collect(),
+            usage_lines: self.usage_lines,
+            unique_ids: self.unique_ids,
+            bad_lines: self.bad_lines,
+        }
     }
 
     pub fn totals(&self, status: DataStatus, today: LocalDay) -> TotalsReport {
