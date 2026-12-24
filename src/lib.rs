@@ -13,5 +13,7 @@ pub fn version_line(binary: &str) -> String {
 }
 
 pub mod calendar;
+pub mod format;
+pub mod geometry;
 pub mod line_reader;
 pub mod usage;
