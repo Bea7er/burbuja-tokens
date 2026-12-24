@@ -1,6 +1,6 @@
 # Burbuja de Tokens
 
-Burbuja siempre visible para Windows 11 que muestra cuánto se ha gastado del plan de Claude: el porcentaje de la sesión de 5 horas en el centro y dos anillos que se cierran al acercarse al límite (fuera la sesión, dentro la semana). El panel añade los tokens de Claude Code de hoy y de 7 días. Una sola usuaria, un solo PC.
+Burbuja siempre visible para Windows 11 que muestra cuánto se ha gastado del plan de Claude: el porcentaje de la sesión de 5 horas en el centro y dos anillos que se cierran al acercarse al límite (fuera la sesión, dentro la semana). El panel añade los tokens de Claude Code de hoy y de 7 días. Un usuario por PC; se reparte como zip.
 
 ## Commands
 
@@ -20,6 +20,7 @@ Git Bash, desde la raíz del proyecto. La ruta tiene un espacio: entrecomíllala
 | Cerrarla | `./target/release/burbuja-cli.exe probe quit --state-dir target/pruebas/estado` |
 | Aparecer y desaparecer con un programa | `python scripts/probar_seguimiento.py` |
 | Arranque con Windows, tras instalar (PowerShell; `-Quitar` lo deshace) | `scripts\arranque.ps1` |
+| Zip para repartir, sin rutas de este PC (no publica) | `bash scripts/empaquetar.sh` |
 | Aceptación (memoria, CPU) | `bash scripts/aceptacion.sh` |
 | Cerrar toda burbuja de prueba (antes de recompilar) | `bash scripts/cerrar_prueba.sh` |
 | Entregar en `%USERPROFILE%\.burbuja\bin` (pide permiso: cierra la burbuja en uso) | `bash scripts/instalar.sh` |

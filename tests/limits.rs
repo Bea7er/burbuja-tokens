@@ -4,8 +4,8 @@ use burbuja::limits::{Limits, parse_usage};
 
 const TEXT: &str = "You are currently using your subscription to power your Claude Code usage
 
-Current session: 52% used · 3h 24m of 5h · resets Dec 24, 1:40am (America/Santiago)
-Current week (all models): 17% used · day 1 of 7 · resets Dec 30, 9am (America/Santiago)
+Current session: 52% used · 3h 24m of 5h · resets Dec 24, 1:40am (Etc/UTC)
+Current week (all models): 17% used · day 1 of 7 · resets Dec 30, 9am (Etc/UTC)
 ";
 
 #[test]
