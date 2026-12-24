@@ -12,9 +12,11 @@ pub fn version_line(binary: &str) -> String {
     format!("{binary} {VERSION}")
 }
 
+pub mod app;
 pub mod calendar;
 pub mod format;
 pub mod geometry;
+pub mod ipc;
 pub mod line_reader;
 pub mod render;
 pub mod scan;
