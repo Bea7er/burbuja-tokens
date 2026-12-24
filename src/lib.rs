@@ -16,6 +16,7 @@ pub mod calendar;
 pub mod format;
 pub mod geometry;
 pub mod line_reader;
+pub mod render;
 pub mod scan;
 pub mod state;
 pub mod usage;
