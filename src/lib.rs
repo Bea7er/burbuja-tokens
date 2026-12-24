@@ -19,3 +19,5 @@ pub mod line_reader;
 pub mod scan;
 pub mod state;
 pub mod usage;
+pub mod watch;
+pub mod worker;
