@@ -1,0 +1,45 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(set -e)",
+      "Bash(export PATH=\"$HOME/.cargo/bin:$PATH\")",
+      "Bash(test:*)",
+      "Bash(sleep:*)",
+      "Bash(cargo fmt:*)",
+      "Bash(cargo generate-lockfile)",
+      "Bash(cargo check:*)",
+      "Bash(cargo build:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo tree:*)",
+      "Bash(cargo --version)",
+      "Bash(rustc -vV)",
+      "Bash(./target/release/burbuja.exe:*)",
+      "Bash(timeout 10 ./target/release/burbuja.exe:*)",
+      "Bash(./target/release/burbuja-cli.exe:*)",
+      "Bash(python scripts/extraer.py:*)",
+      "Bash(python scripts/fixture_viva.py:*)",
+      "Bash(python scripts/verificar_totales.py:*)",
+      "Bash(bash scripts/aceptacion.sh)",
+      "Bash(bash scripts/instalar.sh target/pruebas/instalacion target/pruebas/estado)",
+      "Bash(bash scripts/instalar.sh target/pruebas/instalacion)",
+      "Bash(bash scripts/cerrar_prueba.sh)",
+      "Bash(trap 'bash scripts/cerrar_prueba.sh' EXIT)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git check-ignore:*)",
+      "Bash(git rev-list:*)",
+      "Bash(git add -A)",
+      "Bash(git commit -m:*)",
+      "Bash(git tag:*)"
+    ],
+    "deny": [
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude/projects/**)",
+      "Bash(git push:*)",
+      "Bash(cargo publish:*)"
+    ]
+  }
+}

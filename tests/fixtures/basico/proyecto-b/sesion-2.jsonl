@@ -1,0 +1,3 @@
+{"type":"assistant","timestamp":"2026-12-20T10:00:00.000Z","message":{"id":"msg_c1","model":"claude-prueba","usage":{"input_tokens":500,"output_tokens":600,"cache_creation_input_tokens":700,"cache_read_input_tokens":800}}}
+{"type":"assistant","timestamp":"2026-12-22T20:59:59.000Z","message":{"id":"msg_c2","model":"claude-prueba","usage":{"input_tokens":3,"output_tokens":4}}}
+{"type":"assistant","timestamp":"2026-12-22T20:59:59.500Z","message":{"id":"msg_c3","model":"claude-prueba","usage":{"input_tokens":7777,"output_tokens":7777}}}
