@@ -14,6 +14,7 @@ pub fn version_line(binary: &str) -> String {
 
 pub mod app;
 pub mod calendar;
+pub mod drag;
 pub mod format;
 pub mod geometry;
 pub mod ipc;
