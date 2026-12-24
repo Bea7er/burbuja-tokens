@@ -11,3 +11,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn version_line(binary: &str) -> String {
     format!("{binary} {VERSION}")
 }
+
+pub mod calendar;
+pub mod line_reader;
+pub mod usage;
