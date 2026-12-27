@@ -27,6 +27,7 @@ pub mod render;
 pub mod scan;
 pub mod state;
 pub mod tray;
+pub mod update;
 pub mod usage;
 pub mod watch;
 pub mod worker;

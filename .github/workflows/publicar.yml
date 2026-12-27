@@ -1,0 +1,59 @@
+# Al subir a main una versión nueva en Cargo.toml, la compila, la prueba y la publica.
+# Si esa versión ya está publicada, no hace nada más que decirlo.
+name: Publicar
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  publicar:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: ¿Hay versión nueva?
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          publicadas=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qxF "v$version" <<< "$publicadas"; then
+            echo "La $version ya está publicada."
+          else
+            echo "nueva=si" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Comprobar
+        if: steps.version.outputs.nueva
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Publicar
+        if: steps.version.outputs.nueva
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bash scripts/empaquetar.sh
+          bash scripts/notas.sh "$VERSION" > target/entrega/notas.md
+          cd target/entrega
+          zip="burbuja-de-tokens-$VERSION-windows-x64.zip"
+          gh release create "v$VERSION" "$zip" "$zip.sha256" burbuja.exe burbuja-cli.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Burbuja de Tokens $VERSION" --notes-file notas.md --latest

@@ -38,9 +38,16 @@ El ejecutable no está firmado, así que Windows puede avisar de que no reconoce
 
 Para quitarla: **Salir**, y borra el acceso directo, la carpeta del programa y `%USERPROFILE%\.burbuja`.
 
+## Actualizaciones
+
+Cuando hay una versión nueva, sale una notificación de Windows y un punto blanco en la burbuja. Haz clic en la notificación, o clic derecho → **Actualizar**: la descarga, comprueba que está intacta, se sustituye y se vuelve a abrir. Sin tu clic no instala nada.
+
+Busca versiones al arrancar y una vez al día. Para que no lo haga, añade ` --updates no` al final de **Destino** en su acceso directo. Las versiones 0.1.0 y 0.1.1 no saben actualizarse: hay que cambiarlas a mano por una posterior.
+
 ## Privacidad
 
-- No envía nada a ningún sitio ni lee tus credenciales.
+- No envía tus datos a ningún sitio ni lee tus credenciales.
+- Solo se conecta a GitHub, para buscar y descargar versiones nuevas. Como en cualquier descarga, GitHub ve tu dirección IP.
 - El porcentaje lo pide a tu propio Claude Code con `claude -p /usage`, que no gasta tokens. Es Claude Code quien se conecta. Lo hace como mucho una vez por minuto; durante unos 2 segundos ocupa cerca de 265 MB.
 - Los tokens los cuenta en los registros locales de Claude Code (`%USERPROFILE%\.claude\projects`), en solo lectura. Guarda contadores, nunca conversaciones.
 

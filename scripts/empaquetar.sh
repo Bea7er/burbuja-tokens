@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Crea el zip para repartir en target/entrega. No publica nada.
+# Crea en target/entrega el zip para repartir y los .exe sueltos que descarga la actualización. No publica nada.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +12,7 @@ export CARGO_TARGET_DIR
 cargo build --release --locked
 
 python - "$(basename "$HOME")" <<'PY'
-import hashlib, re, sys, zipfile
+import hashlib, re, shutil, sys, zipfile
 from pathlib import Path
 
 version = re.search(r'^version = "(.+)"', Path("Cargo.toml").read_text("utf-8"), re.M)[1]
@@ -22,9 +22,12 @@ for programa in ficheros:
     for prohibido in (sys.argv[1], "vcruntime140"):
         if prohibido.lower().encode() in datos:
             sys.exit(f"{programa.name} contiene «{prohibido}»: no se reparte")
+destino = Path("target/entrega")
+destino.mkdir(parents=True, exist_ok=True)
+for programa in ficheros:
+    shutil.copyfile(programa, destino / programa.name)
 ficheros += [Path("README.md"), Path("LICENSE")]
-destino = Path("target/entrega") / f"burbuja-de-tokens-{version}-windows-x64.zip"
-destino.parent.mkdir(parents=True, exist_ok=True)
+destino /= f"burbuja-de-tokens-{version}-windows-x64.zip"
 with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
     for f in ficheros:
         z.write(f, f"burbuja-de-tokens/{f.name}")

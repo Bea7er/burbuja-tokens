@@ -4,8 +4,9 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_USER, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETVERSION, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON, WM_APP,
@@ -19,6 +20,8 @@ pub const WM_APP_TRAY: u32 = WM_APP + 2;
 pub const MENU_HIDE: u32 = 1;
 pub const MENU_QUIT: u32 = 2;
 pub const MENU_SHOW: u32 = 3;
+/// Va delante de las demás opciones cuando hay una versión nueva.
+pub const MENU_UPDATE: u32 = 4;
 pub const BUBBLE_MENU: [(u32, &str); 2] = [(MENU_HIDE, "Segundo plano"), (MENU_QUIT, "Salir")];
 pub const TRAY_MENU: [(u32, &str); 2] = [(MENU_SHOW, "Mostrar burbuja"), (MENU_QUIT, "Salir")];
 
@@ -55,13 +58,18 @@ impl Tray {
     pub fn set_tip(&self, text: &str) {
         let mut data = self.data();
         data.uFlags = NIF_TIP | NIF_SHOWTIP;
-        // El último elemento queda siempre como NUL.
-        let units = text.encode_utf16().take(data.szTip.len() - 1);
-        let mut tip = [0; 128];
-        for (slot, unit) in tip.iter_mut().zip(units) {
-            *slot = unit;
-        }
-        data.szTip = tip;
+        data.szTip = fixed(text);
+        self.notify(NIM_MODIFY, &data);
+    }
+
+    /// Notificación de Windows. El clic llega como `NIN_BALLOONUSERCLICK`.
+    pub fn announce(&self, title: &str, text: &str) {
+        let mut data = self.data();
+        data.uFlags = NIF_INFO;
+        data.szInfoTitle = fixed(title);
+        data.szInfo = fixed(text);
+        data.dwInfoFlags = NIIF_USER;
+        data.hBalloonIcon = self.icon;
         self.notify(NIM_MODIFY, &data);
     }
 
@@ -108,6 +116,15 @@ impl Drop for Tray {
         // SAFETY: el icono es nuestro y la bandeja ya no lo usa; nulo es inocuo.
         unsafe { DestroyIcon(self.icon) };
     }
+}
+
+/// UTF-16 recortado al hueco; el último elemento queda siempre como NUL.
+fn fixed<const N: usize>(text: &str) -> [u16; N] {
+    let mut units = [0; N];
+    for (slot, unit) in units.iter_mut().zip(text.encode_utf16().take(N - 1)) {
+        *slot = unit;
+    }
+    units
 }
 
 /// El mismo aro sobre el mismo relleno que la burbuja. Nulo si Windows no puede crearlo.

@@ -428,6 +428,21 @@ pub fn draw_bubble(target: &mut Surface, fonts: &Fonts, center: &str, limits: Op
     }
 }
 
+/// Punto claro arriba a la derecha, sobre el anillo: hay una versión nueva.
+pub fn draw_badge(target: &mut Surface, dpi: u32) {
+    let px = |design: f32| design * dpi as f32 / 96.0;
+    let width = target.width;
+    let (center_x, center_y) = (px(41.0), px(7.0));
+    for (index, pixel) in target.pixels().iter_mut().enumerate() {
+        let (x, y) = (index as i32 % width, index as i32 / width);
+        let distance = (x as f32 + 0.5 - center_x).hypot(y as f32 + 0.5 - center_y);
+        for (radius, color) in [(px(6.0), FILL), (px(4.0), TEXT)] {
+            let coverage = (radius - distance + 0.5).clamp(0.0, 1.0);
+            *pixel = over(*pixel, color, (coverage * 255.0).round() as u32);
+        }
+    }
+}
+
 /// Anillo desde las 12 y en el sentido del reloj, sobre una guía tenue del mismo color.
 fn draw_ring(
     pixels: &mut [u32],

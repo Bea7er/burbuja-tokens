@@ -18,6 +18,7 @@ Git Bash, desde la raíz del proyecto. La ruta tiene un espacio: entrecomíllala
 | Burbuja de prueba | `./target/release/burbuja.exe --root target/pruebas/raiz --state-dir target/pruebas/estado &` |
 | Inspeccionarla | `./target/release/burbuja-cli.exe probe --state-dir target/pruebas/estado` |
 | Cerrarla | `./target/release/burbuja-cli.exe probe quit --state-dir target/pruebas/estado` |
+| Actualización completa, con un servidor local | `python scripts/probar_actualizacion.py` |
 | Aparecer y desaparecer con un programa | `python scripts/probar_seguimiento.py` |
 | Arranque con Windows, tras instalar (PowerShell; `-Quitar` lo deshace) | `scripts\arranque.ps1` |
 | Zip para repartir, sin rutas de este PC (no publica) | `bash scripts/empaquetar.sh` |
@@ -41,11 +42,16 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 
 **Cuándo se ve.** `follow.rs` mira cada segundo si `claude.exe` tiene una ventana visible (minimizada cuenta; en la bandeja, no). Al abrirse, o al restaurarse tras estar minimizado, la burbuja se muestra aunque estuviera en segundo plano; al cerrarse, desaparecen la burbuja y su icono de la bandeja y deja de consultar `/usage`; el proceso sigue a la espera. `--hidden` la arranca oculta si Claude no está abierto: así la lanza el acceso directo de Inicio de Windows.
 
+**Versiones nuevas.** `update.rs` pregunta a GitHub al arrancar y cada 24 h con el `curl.exe` de Windows, en un hilo que solo vive mientras dura, y avisa con `WM_APP_UPDATE`. Con el permiso de la persona descarga `burbuja.exe`, comprueba tamaño, SHA-256 y `--version`, lo sustituye y lo arranca con `--updated`. Con `--state-dir` no busca, salvo que se pase `--updates URL`.
+
+**Publicar.** Sube la versión en `Cargo.toml` y `Cargo.lock`, y haz `git push`: `.github/workflows/publicar.yml` prueba, empaqueta y publica. Las notas salen de los commits `feat` y `fix`, así que su primera línea la leen los usuarios. Sin versión nueva no publica nada. No cambies el nombre de `burbuja.exe` en la publicación ni recrees el repositorio: las burbujas instaladas buscan ese fichero en ese número de repositorio.
+
 | Capa | Puede usar | Nunca |
 |---|---|---|
 | `line_reader`, `usage`, `format`, `geometry`, `drag` | biblioteca estándar, serde | `windows-sys`, `unsafe` |
 | `calendar`, `scan`, `state`, `watch`, `worker` | la capa anterior | ventanas, GDI |
 | `limits` | lanzar `claude -p /usage` y leer su salida | credenciales, red propia, ventanas |
+| `update` | `curl.exe` hacia GitHub, sustituir los `.exe` propios | enviar datos, instalar sin permiso, ventanas |
 | `follow` | Win32 para mirar si un programa tiene ventana | leer su contenido o tocarla |
 | `ipc` | Win32 para nombrar, enviar y medir | dibujar o crear ventanas |
 | `render`, `panel`, `menu`, `tray`, `app` | todo lo anterior | leer registros o escribir estado |
@@ -59,6 +65,7 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 | Texto de `/usage` | `parse_usage` en `src/limits.rs` |
 | Forma del estado | `src/state.rs`; si cambia, sube `SCHEMA` |
 | Comandos y JSON de `probe` | `src/ipc.rs` |
+| De dónde salen las versiones | `FEED` en `src/update.rs` |
 | Opciones de los menús | `src/tray.rs` |
 | Ventana del menú (ratón, teclado, cierre) | `src/menu.rs` |
 
@@ -97,7 +104,7 @@ Segoe UI Semibold 12 px y Segoe UI 11 px. Burbuja 48 px, margen 8, panel 232 × 
 1. El centro y los anillos salen solo de `/usage`. Si no se entiende la respuesta, «—» y anillos vacíos; nunca una estimación.
 2. El total de tokens es entrada + salida + escritura de caché. La lectura de caché solo sale en el panel.
 3. Ante un formato no reconocido, «sin datos». Nunca una cifra dudosa.
-4. Nunca abrir `.credentials.json`, abrir conexiones de red propias ni escribir bajo `%USERPROFILE%\.claude`.
+4. Nunca abrir `.credentials.json`, abrir conexiones propias salvo la búsqueda y descarga de versiones en GitHub (aprobada por la usuaria el 2026-12-27) ni escribir bajo `%USERPROFILE%\.claude`.
 5. Nunca guardar, imprimir ni copiar a pruebas el contenido de los registros reales.
 6. Toda prueba con ventana usa `--state-dir` propio, para no tocar la burbuja en uso.
 7. El umbral de memoria (10 485 760 bytes) no se cambia ni se maquilla con `EmptyWorkingSet`.

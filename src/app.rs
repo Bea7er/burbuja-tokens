@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
-use windows_sys::Win32::UI::Shell::NIN_SELECT;
+use windows_sys::Win32::UI::Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::calendar::{WindowsLocal, now_ms, timezone_key};
@@ -40,17 +40,21 @@ use crate::limits::{Limits, LimitsWatch};
 use crate::menu::show_menu;
 use crate::panel::Panel;
 use crate::render::{
-    BubbleText, Fonts, OPACITY_DIMMED, OPACITY_FULL, Surface, bubble_text, center_text,
+    BubbleText, Fonts, OPACITY_DIMMED, OPACITY_FULL, Surface, bubble_text, center_text, draw_badge,
     draw_bubble, panel_lines, present,
 };
 use crate::scan::DataStatus;
 use crate::state::{self, Position};
-use crate::tray::{BUBBLE_MENU, MENU_HIDE, MENU_QUIT, MENU_SHOW, TRAY_MENU, Tray, WM_APP_TRAY};
+use crate::tray::{
+    BUBBLE_MENU, MENU_HIDE, MENU_QUIT, MENU_SHOW, MENU_UPDATE, TRAY_MENU, Tray, WM_APP_TRAY,
+};
+use crate::update::{News, PAGE, Updater, Version, version_text};
 use crate::worker::{Summary, Worker, WorkerConfig, WorkerMsg};
 
 const WM_APP_SUMMARY: u32 = WM_APP + 1;
 const WM_APP_QUIT: u32 = WM_APP + 3;
 const WM_APP_LIMITS: u32 = WM_APP + 4;
+const WM_APP_UPDATE: u32 = WM_APP + 5;
 /// Intro o espacio sobre el icono de la bandeja.
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 
@@ -64,6 +68,8 @@ const RESCAN_MS: u64 = 60_000;
 const SAVE_MS: u64 = 30_000;
 /// Lo que espera un segundo lanzamiento a que la primera instancia cree su ventana.
 const FIND_WINDOW: Duration = Duration::from_secs(5);
+/// Lo que espera una versión recién instalada a que se cierre la anterior.
+const REPLACE_WAIT: Duration = Duration::from_secs(30);
 
 pub struct Options {
     pub root: PathBuf,
@@ -73,7 +79,22 @@ pub struct Options {
     pub follow: String,
     /// Empezar oculta si ese programa no está abierto.
     pub hidden: bool,
+    /// Dónde preguntar por versiones nuevas; `None` para no hacerlo.
+    pub updates: Option<String>,
+    /// Acaba de instalarse desde la versión anterior, que aún se está cerrando.
+    pub updated: bool,
 }
+
+/// Qué hace un clic en la última notificación.
+#[derive(Clone, Copy)]
+enum NoticeClick {
+    Nothing,
+    Update,
+    OpenPage,
+}
+
+/// Texto, límites, opacidad y si lleva el punto de versión nueva.
+type Drawn = (BubbleText, Option<Limits>, u8, bool);
 
 struct App {
     hwnd: Cell<HWND>,
@@ -86,7 +107,7 @@ struct App {
     dpi: Cell<u32>,
     origin: Cell<Point>,
     /// Lo último dibujado: evita redibujar.
-    drawn: RefCell<Option<(BubbleText, Option<Limits>, u8)>>,
+    drawn: RefCell<Option<Drawn>>,
     limits: RefCell<Option<LimitsWatch>>,
     follow: Follow,
     /// A la espera del programa: sin burbuja, sin icono y sin consultas.
@@ -101,6 +122,10 @@ struct App {
     panel: RefCell<Option<Panel>>,
     /// El ratón está encima (o lo finge `HOVER_ON`).
     hovering: Cell<bool>,
+    updater: Updater,
+    /// Última versión anunciada: cada una se anuncia una sola vez.
+    announced: Cell<Option<Version>>,
+    notice_click: Cell<NoticeClick>,
 }
 
 /// Reserva de la instancia; se suelta al final de `run`.
@@ -118,7 +143,12 @@ pub fn run(options: Options) -> Result<(), String> {
     // SAFETY: primera llamada relacionada con ventanas; si falla, Windows escala por su cuenta.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let id = ipc::instance_id(&options.state_dir);
-    let Some(_lock) = lock_instance(&id)? else {
+    let wait = if options.updated {
+        REPLACE_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let Some(_lock) = wait_lock(&id, wait)? else {
         show_existing(&id);
         return Ok(());
     };
@@ -151,11 +181,18 @@ pub fn run(options: Options) -> Result<(), String> {
         tray: RefCell::default(),
         panel: RefCell::default(),
         hovering: Cell::default(),
+        updater: Updater::new(options.updates, now_ms()),
+        announced: Cell::default(),
+        notice_click: Cell::new(NoticeClick::Nothing),
     });
     let hwnd = create_window(&id, &app)?;
     app.relocate();
     if app.follow.is_open() || !options.hidden {
         app.show();
+    }
+    if options.updated {
+        let title = format!("Burbuja actualizada a la {}", crate::VERSION);
+        app.notice(&title, "Ya tienes la última versión.", NoticeClick::Nothing);
     }
 
     let target = hwnd as isize; // HWND no es `Send`; el hilo solo conoce esta función
@@ -184,6 +221,18 @@ pub fn run(options: Options) -> Result<(), String> {
     let outcome = message_loop();
     app.stop_worker();
     outcome
+}
+
+/// `None` si otra instancia la sigue teniendo después de `wait`.
+fn wait_lock(id: &str, wait: Duration) -> Result<Option<InstanceLock>, String> {
+    let start = Instant::now();
+    loop {
+        let lock = lock_instance(id)?;
+        if lock.is_some() || start.elapsed() >= wait {
+            return Ok(lock);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// `None` si otra instancia ya la tiene.
@@ -293,6 +342,7 @@ impl App {
                 self.redraw(false);
                 self.update_panel();
             }
+            WM_APP_UPDATE => self.take_news(),
             WM_APP_QUIT => self.quit(),
             WM_CLOSE => {} // Alt+F4 y cierres externos no la cierran
             WM_MOUSEACTIVATE => return Some(MA_NOACTIVATE as LRESULT),
@@ -305,11 +355,16 @@ impl App {
                     self.show_panel();
                 }
             }
-            WM_TIMER if wparam == TIMER_FOLLOW => match self.follow.change() {
-                Some(true) => self.show(),
-                Some(false) => self.rest(),
-                None => {}
-            },
+            WM_TIMER if wparam == TIMER_FOLLOW => {
+                match self.follow.change() {
+                    Some(true) => self.show(),
+                    Some(false) => self.rest(),
+                    None => {}
+                }
+                if !self.resting.get() {
+                    self.updater.tick(now_ms(), self.poster(WM_APP_UPDATE));
+                }
+            }
             WM_MOUSELEAVE => self.hover_off(),
             WM_RBUTTONUP => {
                 self.cancel_hover_timer();
@@ -319,6 +374,7 @@ impl App {
             // Con la versión 4 el suceso va en la palabra baja de `lParam`.
             WM_APP_TRAY => match lparam as u32 & 0xFFFF {
                 NIN_SELECT | NIN_KEYSELECT => self.show(),
+                NIN_BALLOONUSERCLICK => self.notice_clicked(),
                 WM_CONTEXTMENU => self.open_menu(&TRAY_MENU, false),
                 _ => {}
             },
@@ -381,8 +437,8 @@ impl App {
             Some(DataStatus::NoData) => "no_data",
         };
         let drawn = self.drawn.borrow().clone();
-        let (text, limits, opacity) =
-            drawn.unwrap_or_else(|| (bubble_text(None), None, OPACITY_FULL));
+        let (text, limits, opacity, _) =
+            drawn.unwrap_or_else(|| (bubble_text(None), None, OPACITY_FULL, false));
         let panel = self.panel.borrow();
         let tray = self.tray.borrow();
         ipc::AppReport {
@@ -472,11 +528,74 @@ impl App {
                 menu_origin(cursor, width, height, work)
             }
         };
-        match show_menu(&ipc::menu_class(&self.instance), items, dpi, place) {
+        let update = self
+            .updater
+            .offered()
+            .map(|version| format!("Actualizar a {}", version_text(version)));
+        let update = update.as_deref().map(|text| (MENU_UPDATE, text));
+        let items: Vec<(u32, &str)> = update.into_iter().chain(items.iter().copied()).collect();
+        match show_menu(&ipc::menu_class(&self.instance), &items, dpi, place) {
+            Some(MENU_UPDATE) => self.updater.install(self.poster(WM_APP_UPDATE)),
             Some(MENU_HIDE) => self.hide(),
             Some(MENU_SHOW) => self.show(),
             Some(MENU_QUIT) => self.quit(),
             _ => {}
+        }
+    }
+
+    /// Aviso que un hilo puede mandar a esta ventana.
+    fn poster(&self, message: u32) -> impl FnOnce() + Send + 'static {
+        let target = self.hwnd.get() as isize;
+        move || {
+            // SAFETY: publicar en una ventana ya destruida solo devuelve error.
+            unsafe { PostMessageW(target as HWND, message, 0, 0) };
+        }
+    }
+
+    fn take_news(&self) {
+        match self.updater.news(now_ms()) {
+            Some(News::Checked(_)) => self.announce_update(),
+            Some(News::Installed) => self.quit(),
+            Some(News::InstallFailed) => self.notice(
+                "No se pudo actualizar la burbuja",
+                "Haz clic aquí para descargarla desde su página.",
+                NoticeClick::OpenPage,
+            ),
+            Some(News::CheckFailed) | None => {}
+        }
+        self.redraw(false);
+        self.update_panel();
+    }
+
+    /// Sin icono no hay notificación: queda pendiente hasta que vuelva la burbuja.
+    fn announce_update(&self) {
+        let offered = self.updater.offered();
+        if let Some(version) = offered.filter(|_| !self.resting.get())
+            && self.announced.replace(offered) != offered
+        {
+            let title = format!("Burbuja de Tokens {} disponible", version_text(version));
+            let text = "Haz clic aquí para actualizar. Tarda unos segundos.";
+            self.notice(&title, text, NoticeClick::Update);
+        }
+    }
+
+    fn notice(&self, title: &str, text: &str, click: NoticeClick) {
+        self.notice_click.set(click);
+        self.with_tray(|tray| tray.announce(title, text));
+    }
+
+    fn notice_clicked(&self) {
+        match self.notice_click.replace(NoticeClick::Nothing) {
+            NoticeClick::Nothing => {}
+            NoticeClick::Update => self.updater.install(self.poster(WM_APP_UPDATE)),
+            NoticeClick::OpenPage => {
+                let (verb, page) = (ipc::wide("open"), ipc::wide(PAGE));
+                let hwnd = self.hwnd.get();
+                // SAFETY: ambas cadenas terminan en NUL y viven durante la llamada.
+                unsafe {
+                    ShellExecuteW(hwnd, verb.as_ptr(), page.as_ptr(), null(), null(), SW_SHOW)
+                };
+            }
         }
     }
 
@@ -485,7 +604,10 @@ impl App {
         let Some(summary) = self.summary.get() else {
             return;
         };
-        let lines = panel_lines(&summary, self.latest_limits(), &WindowsLocal);
+        let mut lines = panel_lines(&summary, self.latest_limits(), &WindowsLocal);
+        if let (Some(last), Some(version)) = (lines.last_mut(), self.updater.offered()) {
+            *last = format!("Versión {} lista: clic derecho", version_text(version));
+        }
         let current = self.panel.borrow().as_ref().map(|p| p.lines().to_vec());
         if lines.is_empty() || current.as_ref() == Some(&lines) {
             return;
@@ -538,6 +660,7 @@ impl App {
             self.tray.replace(Some(tray));
             self.update_tip();
             self.start_limits();
+            self.announce_update();
         }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         // SAFETY: `hwnd` es nuestra ventana; no se activa.
@@ -740,6 +863,7 @@ impl App {
             bubble_text(summary.as_ref()),
             self.latest_limits(),
             self.opacity(),
+            self.updater.offered().is_some(),
         );
         if !force && self.drawn.borrow().as_ref() == Some(&next) {
             return;
@@ -758,6 +882,9 @@ impl App {
         };
         let center = center_text(&next.0, next.1);
         draw_bubble(&mut surface, &fonts, &center, next.1);
+        if next.3 {
+            draw_badge(&mut surface, dpi);
+        }
         let shown = present(self.hwnd.get(), &surface, self.origin.get(), next.2);
         self.fonts.replace(Some(fonts));
         self.surface.replace(Some(surface));
