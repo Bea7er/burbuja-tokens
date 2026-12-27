@@ -129,6 +129,10 @@ pub fn panel_class(id: &str) -> Vec<u16> {
     wide(&format!("BurbujaTokens.Panel.{id}"))
 }
 
+pub fn menu_class(id: &str) -> Vec<u16> {
+    wide(&format!("BurbujaTokens.Menu.{id}"))
+}
+
 pub fn mutex_name(id: &str) -> Vec<u16> {
     wide(&format!("Local\\BurbujaTokens.{id}"))
 }

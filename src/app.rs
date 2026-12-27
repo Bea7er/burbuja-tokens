@@ -31,9 +31,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::calendar::{WindowsLocal, now_ms, timezone_key};
 use crate::drag::Drag;
 use crate::follow::Follow;
-use crate::geometry::{BUBBLE_PX, Edge, MARGIN_PX, Point, Rect, place, scale, snap};
+use crate::geometry::{
+    BUBBLE_PX, Edge, MARGIN_PX, PANEL_GAP_PX, Point, Rect, menu_origin, panel_origin, place, scale,
+    snap,
+};
 use crate::ipc;
 use crate::limits::{Limits, LimitsWatch};
+use crate::menu::show_menu;
 use crate::panel::Panel;
 use crate::render::{
     BubbleText, Fonts, OPACITY_DIMMED, OPACITY_FULL, Surface, bubble_text, center_text,
@@ -41,9 +45,7 @@ use crate::render::{
 };
 use crate::scan::DataStatus;
 use crate::state::{self, Position};
-use crate::tray::{
-    BUBBLE_MENU, MENU_HIDE, MENU_QUIT, MENU_SHOW, TRAY_MENU, Tray, WM_APP_TRAY, show_menu,
-};
+use crate::tray::{BUBBLE_MENU, MENU_HIDE, MENU_QUIT, MENU_SHOW, TRAY_MENU, Tray, WM_APP_TRAY};
 use crate::worker::{Summary, Worker, WorkerConfig, WorkerMsg};
 
 const WM_APP_SUMMARY: u32 = WM_APP + 1;
@@ -312,12 +314,12 @@ impl App {
             WM_RBUTTONUP => {
                 self.cancel_hover_timer();
                 self.hide_panel();
-                self.open_menu(&BUBBLE_MENU);
+                self.open_menu(&BUBBLE_MENU, true);
             }
             // Con la versión 4 el suceso va en la palabra baja de `lParam`.
             WM_APP_TRAY => match lparam as u32 & 0xFFFF {
                 NIN_SELECT | NIN_KEYSELECT => self.show(),
-                WM_CONTEXTMENU => self.open_menu(&TRAY_MENU),
+                WM_CONTEXTMENU => self.open_menu(&TRAY_MENU, false),
                 _ => {}
             },
             // Captura robada a mitad de arrastre; tras soltar normalmente ya no queda nada.
@@ -451,8 +453,26 @@ impl App {
         self.with_tray(|tray| tray.set_tip(&tip));
     }
 
-    fn open_menu(&self, items: &[(u32, &str)]) {
-        match show_menu(self.hwnd.get(), items, cursor_position()) {
+    /// Junto a la burbuja, como el panel, o en el cursor si se pide desde la bandeja.
+    fn open_menu(&self, items: &[(u32, &str)], beside_bubble: bool) {
+        let cursor = cursor_position();
+        let Point { x, y } = if beside_bubble { self.center() } else { cursor };
+        // SAFETY: sin punteros.
+        let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+        let Some((work, _)) = ipc::monitor_info(monitor) else {
+            return;
+        };
+        let dpi = monitor_dpi(monitor);
+        let edge = self.position.borrow().edge;
+        let place = |width, height| {
+            if beside_bubble {
+                let gap = scale(PANEL_GAP_PX, dpi);
+                panel_origin(self.bounds(), edge, width, height, gap, work)
+            } else {
+                menu_origin(cursor, width, height, work)
+            }
+        };
+        match show_menu(&ipc::menu_class(&self.instance), items, dpi, place) {
             Some(MENU_HIDE) => self.hide(),
             Some(MENU_SHOW) => self.show(),
             Some(MENU_QUIT) => self.quit(),
@@ -476,14 +496,7 @@ impl App {
         let Some((work, _)) = ipc::monitor_info(monitor) else {
             return;
         };
-        let (dpi, corner) = (self.dpi.get(), self.origin.get());
-        let size = scale(BUBBLE_PX, dpi);
-        let bubble = Rect {
-            left: corner.x,
-            top: corner.y,
-            right: corner.x + size,
-            bottom: corner.y + size,
-        };
+        let (dpi, bubble) = (self.dpi.get(), self.bounds());
         let edge = self.position.borrow().edge;
         let class = ipc::panel_class(&self.instance);
         let panel = Panel::show(&class, lines, bubble, edge, work, dpi);
@@ -654,6 +667,16 @@ impl App {
             y: center.y + to.1 - corner.y,
         });
         self.end_drag();
+    }
+
+    fn bounds(&self) -> Rect {
+        let (corner, size) = (self.origin.get(), scale(BUBBLE_PX, self.dpi.get()));
+        Rect {
+            left: corner.x,
+            top: corner.y,
+            right: corner.x + size,
+            bottom: corner.y + size,
+        }
     }
 
     fn center(&self) -> Point {

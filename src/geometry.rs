@@ -7,6 +7,10 @@ pub const MARGIN_PX: i32 = 8;
 pub const PANEL_WIDTH_PX: i32 = 232;
 pub const PANEL_HEIGHT_PX: i32 = 172;
 pub const PANEL_GAP_PX: i32 = 8;
+pub const MENU_WIDTH_PX: i32 = 148;
+pub const MENU_ROW_PX: i32 = 30;
+/// Entre el borde del menú y sus filas.
+pub const MENU_PADDING_PX: i32 = 6;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {
@@ -90,4 +94,33 @@ pub fn panel_origin(
     let centered = (bubble.top + bubble.bottom - height) / 2;
     let y = centered.clamp(work.top, (work.bottom - height).max(work.top));
     Point { x, y }
+}
+
+/// Ancho y alto de un menú con `rows` opciones.
+pub fn menu_size(rows: usize, dpi: u32) -> (i32, i32) {
+    let height = 2 * MENU_PADDING_PX + MENU_ROW_PX * rows as i32;
+    (scale(MENU_WIDTH_PX, dpi), scale(height, dpi))
+}
+
+/// Zona de una opción, dentro del menú.
+pub fn menu_row(row: usize, dpi: u32) -> Rect {
+    let top = MENU_PADDING_PX + MENU_ROW_PX * row as i32;
+    Rect {
+        left: scale(MENU_PADDING_PX, dpi),
+        top: scale(top, dpi),
+        right: scale(MENU_WIDTH_PX - MENU_PADDING_PX, dpi),
+        bottom: scale(top + MENU_ROW_PX, dpi),
+    }
+}
+
+/// Esquina de un menú abierto en el cursor: hacia donde quepa y dentro del área.
+pub fn menu_origin(cursor: Point, width: i32, height: i32, work: Rect) -> Point {
+    let fit = |at: i32, size: i32, min: i32, max: i32| {
+        let start = if at + size <= max { at } else { at - size };
+        start.clamp(min, (max - size).max(min))
+    };
+    Point {
+        x: fit(cursor.x, width, work.left, work.right),
+        y: fit(cursor.y, height, work.top, work.bottom),
+    }
 }

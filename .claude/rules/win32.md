@@ -3,6 +3,7 @@ paths:
   - "src/app.rs"
   - "src/panel.rs"
   - "src/tray.rs"
+  - "src/menu.rs"
   - "src/render.rs"
   - "src/watch.rs"
   - "src/ipc.rs"
@@ -10,7 +11,7 @@ paths:
 
 # Win32
 
-- `TrackPopupMenu`, `SetWindowPos`, `SendMessageW` y `DestroyWindow` reentran en `wndproc`: ningún préstamo de `RefCell` abierto al llamarlas.
+- `show_menu` (tiene su propio bucle de mensajes), `SetWindowPos`, `SendMessageW` y `DestroyWindow` reentran en `wndproc`: ningún préstamo de `RefCell` abierto al llamarlas.
 - Suelta el estado de arrastre antes de `ReleaseCapture`: provoca `WM_CAPTURECHANGED`.
 - GDI deja el alfa a 0: el texto se dibuja en una máscara y se compone con `over`.
 - Todo píxel va premultiplicado; ningún canal supera el alfa.

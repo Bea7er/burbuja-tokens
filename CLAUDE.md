@@ -39,7 +39,7 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 
 **Camino de los porcentajes.** `limits.rs` ejecuta `claude -p /usage` en su propio hilo (cada 60 s con actividad, cada 5 min sin ella, 10 min tras un fallo), lee los dos porcentajes del texto y avisa con `WM_APP_LIMITS`. No gasta tokens. Mientras responde, Claude Code ocupa unos 265 MB durante unos 2 s; la burbuja, cerca de 1,3 MB.
 
-**Cuándo se ve.** `follow.rs` mira cada segundo si `claude.exe` tiene una ventana visible (minimizada cuenta; en la bandeja, no). Al abrirse, la burbuja se muestra; al cerrarse, desaparecen la burbuja y su icono de la bandeja y deja de consultar `/usage`; el proceso sigue a la espera. `--hidden` la arranca oculta si Claude no está abierto: así la lanza el acceso directo de Inicio de Windows.
+**Cuándo se ve.** `follow.rs` mira cada segundo si `claude.exe` tiene una ventana visible (minimizada cuenta; en la bandeja, no). Al abrirse, o al restaurarse tras estar minimizado, la burbuja se muestra aunque estuviera en segundo plano; al cerrarse, desaparecen la burbuja y su icono de la bandeja y deja de consultar `/usage`; el proceso sigue a la espera. `--hidden` la arranca oculta si Claude no está abierto: así la lanza el acceso directo de Inicio de Windows.
 
 | Capa | Puede usar | Nunca |
 |---|---|---|
@@ -48,7 +48,7 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 | `limits` | lanzar `claude -p /usage` y leer su salida | credenciales, red propia, ventanas |
 | `follow` | Win32 para mirar si un programa tiene ventana | leer su contenido o tocarla |
 | `ipc` | Win32 para nombrar, enviar y medir | dibujar o crear ventanas |
-| `render`, `panel`, `tray`, `app` | todo lo anterior | leer registros o escribir estado |
+| `render`, `panel`, `menu`, `tray`, `app` | todo lo anterior | leer registros o escribir estado |
 | `main.rs`, `bin/burbuja-cli.rs` | la biblioteca | lógica propia |
 
 | Asunto | Único lugar |
@@ -59,7 +59,8 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 | Texto de `/usage` | `parse_usage` en `src/limits.rs` |
 | Forma del estado | `src/state.rs`; si cambia, sube `SCHEMA` |
 | Comandos y JSON de `probe` | `src/ipc.rs` |
-| Menús | `src/tray.rs` |
+| Opciones de los menús | `src/tray.rs` |
+| Ventana del menú (ratón, teclado, cierre) | `src/menu.rs` |
 
 `state.json` lo escribe solo el hilo de datos. La interfaz vive en `&App` con `Cell` y `RefCell`, porque Windows vuelve a entrar en `wndproc`.
 
@@ -82,7 +83,7 @@ Rust 2024 (MSVC) · Win32 con `windows-sys` · GDI y `UpdateLayeredWindow` · `s
 | Texto | `#FAF9F5` |
 | Texto secundario | `#B8B4A9` |
 
-Segoe UI Semibold 12 px y Segoe UI 11 px. Burbuja 48 px, margen 8, panel 232 × 172 con radio 10. Todo pasa por `geometry::scale`. Sin animaciones ni marcas de terceros.
+Segoe UI Semibold 12 px y Segoe UI 11 px. Burbuja 48 px, margen 8, panel 232 × 172 con radio 10; menú de 148 px con filas de 30, mismo fondo y borde, y la opción señalada en `#F2706C` al 28 %. Todo pasa por `geometry::scale`. Sin animaciones ni marcas de terceros.
 
 ## Rules
 

@@ -69,6 +69,14 @@ def main():
         ordena("minimizar")
         time.sleep(3)
         espera(True, "sigue con la ventana minimizada")
+        cli("hide")
+        time.sleep(3)
+        assert visible() == (False, True), "FALLO: en segundo plano no se queda oculta"
+        ordena("ver")
+        espera(True, "en segundo plano, vuelve al restaurar el programa")
+        cli("hide")
+        time.sleep(3)
+        assert visible() == (False, True), "FALLO: reaparece sin haber reabierto nada"
         ordena("ocultar")
         espera(False, "desaparece al cerrarlo a la bandeja")
         informe = json.loads(cli().stdout)["app"]

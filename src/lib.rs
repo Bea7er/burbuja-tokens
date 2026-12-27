@@ -21,6 +21,7 @@ pub mod geometry;
 pub mod ipc;
 pub mod limits;
 pub mod line_reader;
+pub mod menu;
 pub mod panel;
 pub mod render;
 pub mod scan;

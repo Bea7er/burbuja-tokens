@@ -1,6 +1,4 @@
-//! Icono de bandeja y menús emergentes.
-
-use std::ptr::null;
+//! Icono de bandeja y opciones de los menús.
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
@@ -10,13 +8,9 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, HICON, ICONINFO,
-    MF_STRING, PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON, WM_APP,
 };
 
-use crate::geometry::Point;
-use crate::ipc::wide;
 use crate::render::{Surface, fill_rounded};
 
 /// Mensaje con el que la bandeja avisa a la ventana.
@@ -141,23 +135,4 @@ fn create_icon(dpi: u32) -> HICON {
         DeleteObject(mask);
         icon
     }
-}
-
-/// Menú emergente; devuelve la opción elegida o `None`.
-pub fn show_menu(hwnd: HWND, items: &[(u32, &str)], at: Point) -> Option<u32> {
-    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
-    // SAFETY: los textos viven durante AppendMenuW, que los copia; el menú se destruye aquí.
-    // Sin SetForegroundWindow ni WM_NULL el menú no se cerraría al hacer clic fuera.
-    let chosen = unsafe {
-        let menu = CreatePopupMenu();
-        for (id, text) in items {
-            AppendMenuW(menu, MF_STRING, *id as usize, wide(text).as_ptr());
-        }
-        SetForegroundWindow(hwnd);
-        let chosen = TrackPopupMenu(menu, flags, at.x, at.y, 0, hwnd, null());
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(menu);
-        chosen
-    };
-    u32::try_from(chosen).ok().filter(|id| *id != 0)
 }

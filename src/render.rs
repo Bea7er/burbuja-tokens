@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow
 
 use crate::calendar::{UtcOffset, format_hh_mm};
 use crate::format::format_tokens;
-use crate::geometry::{Point, Rect, scale};
+use crate::geometry::{Point, Rect, menu_row, scale};
 use crate::limits::Limits;
 use crate::scan::DataStatus;
 use crate::usage::Counts;
@@ -62,6 +62,9 @@ pub const OPACITY_FULL: u8 = 255;
 /// 55 %.
 pub const OPACITY_DIMMED: u8 = 140;
 
+/// Fondo de la opción señalada del menú: el color del anillo al 28 %.
+const HOVER_ALPHA: f32 = 71.0;
+const HOVER_RADIUS_PX: i32 = 6;
 const RING_PX: f32 = 1.5;
 const PANEL_RADIUS_PX: i32 = 10;
 /// Intensidad de la parte del anillo aún sin gastar.
@@ -210,15 +213,20 @@ fn create_font(family: &str, px: i32, weight: u32, dpi: u32) -> HFONT {
     }
 }
 
+/// Distancia al borde de un rectángulo redondeado centrado en el origen; negativa dentro.
+fn rounded_distance(x: f32, y: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
+    let (qx, qy) = (x.abs() - (half_w - radius), y.abs() - (half_h - radius));
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    outside + qx.max(qy).min(0.0) - radius
+}
+
 /// Rellena todo el lienzo: transparente fuera, anillo de `ring` px y relleno dentro.
 pub fn fill_rounded(pixels: &mut [u32], width: i32, height: i32, radius: f32, ring: f32) {
     let (half_w, half_h) = (width as f32 / 2.0, height as f32 / 2.0);
     for y in 0..height {
         for x in 0..width {
-            let qx = (x as f32 + 0.5 - half_w).abs() - (half_w - radius);
-            let qy = (y as f32 + 0.5 - half_h).abs() - (half_h - radius);
-            let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-            let distance = outside + qx.max(qy).min(0.0) - radius; // < 0 dentro
+            let (from_x, from_y) = (x as f32 + 0.5 - half_w, y as f32 + 0.5 - half_h);
+            let distance = rounded_distance(from_x, from_y, half_w, half_h, radius);
             let shape = (0.5 - distance).clamp(0.0, 1.0);
             let inner = (0.5 - (distance + ring)).clamp(0.0, 1.0);
             let fill = inner * f32::from(FILL_ALPHA) / 255.0;
@@ -485,6 +493,43 @@ pub fn draw_panel(target: &mut Surface, fonts: &Fonts, lines: &[String]) {
         for (cell, (left, right, align, color)) in cells.iter().zip(columns) {
             let area = scaled(left, top, right, bottom, dpi);
             draw_text(target, fonts.small, cell, area, align, color);
+        }
+    }
+}
+
+/// Menú con el mismo fondo y borde que el panel; `selected` lleva un fondo tenue.
+pub fn draw_menu(
+    target: &mut Surface,
+    fonts: &Fonts,
+    items: &[(u32, &str)],
+    selected: Option<usize>,
+) {
+    let (width, height, dpi) = (target.width, target.height, fonts.dpi);
+    let radius = scale(PANEL_RADIUS_PX, dpi) as f32;
+    fill_rounded(target.pixels(), width, height, radius, ring_width(dpi));
+    for (row, (_, text)) in items.iter().enumerate() {
+        let mut area = menu_row(row, dpi);
+        if selected == Some(row) {
+            highlight(target, area, scale(HOVER_RADIUS_PX, dpi) as f32);
+        }
+        area.left += scale(10, dpi);
+        draw_text(target, fonts.main, text, area, Align::Left, TEXT);
+    }
+}
+
+fn highlight(target: &mut Surface, area: Rect, radius: f32) {
+    let half_w = (area.right - area.left) as f32 / 2.0;
+    let half_h = (area.bottom - area.top) as f32 / 2.0;
+    let width = target.width;
+    let pixels = target.pixels();
+    for y in area.top..area.bottom {
+        for x in area.left..area.right {
+            let from_x = (x - area.left) as f32 + 0.5 - half_w;
+            let from_y = (y - area.top) as f32 + 0.5 - half_h;
+            let distance = rounded_distance(from_x, from_y, half_w, half_h, radius);
+            let coverage = (0.5 - distance).clamp(0.0, 1.0) * HOVER_ALPHA;
+            let pixel = &mut pixels[(y * width + x) as usize];
+            *pixel = over(*pixel, RING, coverage.round() as u32);
         }
     }
 }

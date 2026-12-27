@@ -26,7 +26,7 @@ Para comprobarlo, ejecuta `claude -p /usage` en PowerShell: deben salir las lín
 El ejecutable no está firmado, así que Windows puede avisar de que no reconoce el programa. Si prefieres no fiarte de él, compílalo tú.
 
 - **Moverla:** arrástrala; se pega al borde más cercano.
-- **Clic derecho → Segundo plano:** la oculta. Vuelve desde su icono, junto al reloj, o al abrir Claude de nuevo.
+- **Clic derecho → Segundo plano:** la oculta. Vuelve desde su icono, junto al reloj, o al abrir Claude de nuevo, también si solo estaba minimizado.
 - **Clic derecho → Salir:** la cierra hasta que la abras otra vez.
 - **«—» en el centro:** aún no hay respuesta o no se entendió. Tras un fallo reintenta a los 10 minutos.
 
